@@ -276,7 +276,7 @@ Deno.serve(async (req) => {
   // Idempotency: only process a pending order once.
   const { data: order } = await admin
     .from("orders")
-    .select("id, status, email, total_cents, currency, fulfillment_method")
+    .select("id, status, email, total_cents, currency, fulfillment_method, gift_offer_id")
     .eq("id", orderId)
     .maybeSingle();
 
@@ -318,6 +318,28 @@ Deno.serve(async (req) => {
   if (phone) {
     const { error: phoneErr } = await admin.from("orders").update({ phone }).eq("id", order.id);
     if (phoneErr) console.warn("phone not stored (apply order_phone migration?)", phoneErr.message);
+  }
+
+  // Gift offer: this payment claims it. Only the first paid order wins (the
+  // redeemed_at IS NULL guard); a second session opened from the same link
+  // before the first paid would still go through, which is fine for a gift.
+  if (order.gift_offer_id) {
+    const { data: g, error: gErr } = await admin
+      .from("gift_offers")
+      .update({ redeemed_at: new Date().toISOString(), order_id: order.id })
+      .eq("id", order.gift_offer_id)
+      .is("redeemed_at", null)
+      .select("contact_id")
+      .maybeSingle();
+    if (gErr) console.error("gift offer redeem failed", gErr);
+    if (g?.contact_id) {
+      await admin.from("contact_events").insert({
+        contact_id: g.contact_id,
+        type: "gift_redeemed",
+        meta: { order_id: order.id, gift_offer_id: order.gift_offer_id },
+        actor: "system",
+      });
+    }
   }
 
   // CRM: upsert a contact for this customer and log the order on their timeline.

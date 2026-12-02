@@ -29,6 +29,7 @@ const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
 const CheckoutSuccess = lazy(() => import("./pages/CheckoutSuccess"));
 const CheckoutCancel = lazy(() => import("./pages/CheckoutCancel"));
 const Admin = lazy(() => import("./pages/Admin"));
+const Gift = lazy(() => import("./pages/Gift"));
 
 const queryClient = new QueryClient();
 
@@ -61,6 +62,7 @@ const AppContent = () => {
               <Route path="/unsubscribe" element={<Unsubscribe />} />
               <Route path="/checkout/success" element={<CheckoutSuccess />} />
               <Route path="/checkout/cancel" element={<CheckoutCancel />} />
+              <Route path="/gift/:token" element={<Gift />} />
               <Route path="/admin" element={<Admin />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
