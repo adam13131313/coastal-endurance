@@ -127,6 +127,42 @@ function shippingParamsFor(orderCurrency: string): {
   }
 }
 
+interface GiftOffer {
+  id: string;
+  email: string;
+  variant_id: string;
+  quantity: number;
+  currency: string;
+  unit_price_cents: number;
+  shipping_cents: number;
+  shipping_label: string;
+  allowed_countries: string[];
+  expires_at: string | null;
+  cancelled_at: string | null;
+  redeemed_at: string | null;
+}
+
+// A gift offer carries its own postage and destination list, regardless of
+// currency (e.g. AUD pricing, shipping to the UK at A$20).
+function giftShippingParams(g: GiftOffer): ReturnType<typeof shippingParamsFor> {
+  return {
+    shipping_address_collection: {
+      allowed_countries: g.allowed_countries as Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[],
+    },
+    shipping_options: [{
+      shipping_rate_data: {
+        type: "fixed_amount",
+        fixed_amount: { amount: g.shipping_cents, currency: g.currency.toLowerCase() },
+        display_name: g.shipping_label,
+        delivery_estimate: {
+          minimum: { unit: "business_day", value: 6 },
+          maximum: { unit: "business_day", value: 12 },
+        },
+      },
+    }],
+  };
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin");
   const cors = corsHeadersFor(origin);
@@ -140,17 +176,21 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const rawItems: IncomingItem[] = Array.isArray(body?.items) ? body.items : [];
-    const email: string | undefined =
+    let rawItems: IncomingItem[] = Array.isArray(body?.items) ? body.items : [];
+    let email: string | undefined =
       typeof body?.email === "string" && body.email.includes("@") ? body.email : undefined;
     // Collect in person instead of shipping. Pickup orders skip address
     // collection and the dispatch/delivery schedule; the customer arranges
     // collection with us afterwards.
-    const pickup = body?.fulfillment === "pickup";
+    let pickup = body?.fulfillment === "pickup";
+    // Gift offer: a pre-configured single-use link (see the gift_offers
+    // migration). Its token replaces the cart: product, price, currency,
+    // postage and destination all come from the offer row, never the client.
+    const giftToken = typeof body?.giftToken === "string" && /^[a-f0-9]{32,128}$/.test(body.giftToken) ? body.giftToken : null;
     const attr = body?.attribution && typeof body.attribution === "object" ? (body.attribution as Record<string, unknown>) : null;
     const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v.slice(0, 300) : null);
 
-    if (rawItems.length === 0) return json({ error: "Your cart is empty." }, 400);
+    if (rawItems.length === 0 && !giftToken) return json({ error: "Your cart is empty." }, 400);
 
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
       auth: { persistSession: false },
@@ -159,6 +199,24 @@ Deno.serve(async (req) => {
     // Abuse guard: cap checkout-session creation per IP (carding / order spam).
     if (await rateLimited(admin, "checkout", req, 10, 60)) {
       return json({ error: "Too many requests. Please wait a moment and try again." }, 429);
+    }
+
+    let gift: GiftOffer | null = null;
+    if (giftToken) {
+      const { data: g } = await admin
+        .from("gift_offers")
+        .select("id, email, variant_id, quantity, currency, unit_price_cents, shipping_cents, shipping_label, allowed_countries, expires_at, cancelled_at, redeemed_at")
+        .eq("token", giftToken)
+        .maybeSingle();
+      if (!g) return json({ error: "This gift link isn't valid." }, 404);
+      if (g.redeemed_at) return json({ error: "This gift has already been claimed." }, 410);
+      if (g.cancelled_at || (g.expires_at && new Date(g.expires_at) < new Date())) {
+        return json({ error: "This gift link has expired." }, 410);
+      }
+      gift = g as GiftOffer;
+      rawItems = [{ variantId: gift.variant_id, quantity: gift.quantity }];
+      email = gift.email || undefined;
+      pickup = false;
     }
 
     // Load authoritative variant + product data (never trust client prices).
@@ -182,7 +240,11 @@ Deno.serve(async (req) => {
     const reqCurrency = ["GBP", "USD", "EUR", "NZD"].includes(body?.currency) ? body.currency : "AUD";
     let priceByVariant = new Map<string, number>();
     let orderCurrency = "AUD";
-    if (reqCurrency !== "AUD") {
+    if (gift) {
+      // The offer fixes both currency and price; no variant_prices lookup.
+      orderCurrency = gift.currency;
+      priceByVariant = new Map([[gift.variant_id, gift.unit_price_cents]]);
+    } else if (reqCurrency !== "AUD") {
       const { data: vp } = await admin.from("variant_prices").select("variant_id, price_cents").eq("currency", reqCurrency).in("variant_id", variantIds);
       const m = new Map((vp ?? []).map((p) => [p.variant_id, p.price_cents]));
       if (variantIds.every((id) => m.has(id))) { priceByVariant = m; orderCurrency = reqCurrency; }
@@ -235,6 +297,7 @@ Deno.serve(async (req) => {
         subtotal_cents: subtotalCents,
         total_cents: subtotalCents,
         fulfillment_method: pickup ? "pickup" : "ship",
+        ...(gift ? { gift_offer_id: gift.id } : {}),
       })
       .select("id")
       .single();
@@ -326,7 +389,9 @@ Deno.serve(async (req) => {
       // so no customer is funnelled into Link's phone-verification step.
       payment_method_types: ["card"],
       // Let customers enter a field-team / promo code at checkout.
-      allow_promotion_codes: true,
+      // (Not on a gift link: the price is already set, and a 100%-off coupon on
+      // top would only zero the product, which is already free.)
+      allow_promotion_codes: !gift,
       line_items: lineItems,
       customer_email: email,
       success_url: `${siteBase}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -334,9 +399,9 @@ Deno.serve(async (req) => {
       // Shipping by currency/region: AUD→AU, GBP→UK and NZD→NZ ship free (standard)
       // with an express upgrade; USD→US and EUR→EU-27 pay a flat international rate.
       // (Pickup path is retained but no longer offered in the UI.)
-      ...(pickup ? {} : shippingParamsFor(orderCurrency)),
+      ...(pickup ? {} : gift ? giftShippingParams(gift) : shippingParamsFor(orderCurrency)),
       phone_number_collection: { enabled: true },
-      metadata: { order_id: order.id },
+      metadata: { order_id: order.id, ...(gift ? { gift_offer_id: gift.id } : {}) },
       payment_intent_data: { metadata: { order_id: order.id } },
     });
 

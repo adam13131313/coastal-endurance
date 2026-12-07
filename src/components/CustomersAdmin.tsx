@@ -6,6 +6,7 @@ import {
   type Contact, type ContactEvent, type CommsMessage,
 } from "@/lib/crm";
 import { formatPrice } from "@/lib/catalog";
+import GiftOffers from "@/components/GiftOffers";
 
 // Customers: contacts (auto-populated from orders, field team, signups). Each is
 // a page you can open, edit, and keep a full communications history on: emails,
@@ -428,6 +429,9 @@ const CustomersAdmin = () => {
             <button onClick={addNote} disabled={busy || !noteDraft.trim()} className="btn-outline text-xs px-3 py-1.5 disabled:opacity-50">Add note</button>
           </div>
         </div>
+
+        {/* Gift links */}
+        {c && <GiftOffers contact={c} />}
 
         {/* Orders */}
         {co.length > 0 && (
