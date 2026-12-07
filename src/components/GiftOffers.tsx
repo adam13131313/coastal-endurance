@@ -8,7 +8,7 @@ import {
 
 // Gift links for one contact (Admin → Customers → contact page). A gift link is
 // a single-use checkout with the product price, currency, postage and
-// destination fixed up front — e.g. a free bottle, £11 postage to the UK.
+// destination fixed up front — e.g. a free bottle, £19.50 postage to the UK.
 // Opening it takes the recipient straight to a Stripe checkout built from the
 // offer; the order lands in Orders/Fulfilment like any other and the link
 // marks itself claimed.
