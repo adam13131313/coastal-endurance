@@ -1,19 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { sb, fmtDate, type Contact } from "@/lib/crm";
-import { formatMoney, COUNTRY_NAMES, DEFAULT_POSTAGE_AUD, giftUrl } from "@/lib/gift";
+import {
+  formatMoney, COUNTRY_NAMES, CURRENCIES, DEFAULT_POSTAGE_AUD, fromAud, parcelsPhrase, giftUrl,
+} from "@/lib/gift";
 
 // Gift links for one contact (Admin → Customers → contact page). A gift link is
-// a single-use checkout with the product price, postage and destination fixed
-// up front — e.g. a free bottle, A$20 postage to the UK. Opening it takes the
-// recipient straight to a Stripe checkout built from the offer; the order lands
-// in Orders/Fulfilment like any other and the link marks itself claimed.
+// a single-use checkout with the product price, currency, postage and
+// destination fixed up front — e.g. a free bottle, £11 postage to the UK.
+// Opening it takes the recipient straight to a Stripe checkout built from the
+// offer; the order lands in Orders/Fulfilment like any other and the link
+// marks itself claimed.
+//
+// Postage is entered PER PARCEL and multiplied by the number of parcels the
+// product ships as: the 12-month supply is 4 bottles sent one every 3 months,
+// so it's 4 × postage. The total is what Stripe charges; the gift page and
+// the Stripe checkout both show the breakdown.
 
-interface Variant { id: string; label: string; price_cents: number; products: { name: string } | null }
+interface Variant {
+  id: string; label: string; price_cents: number; deliveries_count: number; default_interval_months: number;
+  products: { name: string } | null;
+  variant_prices: { currency: string; price_cents: number }[];
+}
 interface Offer {
   id: string; token: string; variant_id: string; quantity: number; currency: string;
-  unit_price_cents: number; shipping_cents: number; allowed_countries: string[];
+  unit_price_cents: number; shipping_cents: number; parcels: number; allowed_countries: string[];
   expires_at: string | null; cancelled_at: string | null; redeemed_at: string | null;
   order_id: string | null; created_at: string;
 }
@@ -27,33 +39,86 @@ const statusOf = (o: Offer) =>
   : o.expires_at && new Date(o.expires_at) < new Date() ? "expired"
   : "open";
 
+// A variant's normal price in a currency (AUD is the base on product_variants).
+const priceIn = (v: Variant | undefined, currency: string): number | null => {
+  if (!v) return null;
+  if (currency === "AUD") return v.price_cents;
+  return v.variant_prices.find((p) => p.currency === currency)?.price_cents ?? null;
+};
+
+// The shop's own AUD → currency rate, taken from a variant's two prices.
+const rateFor = (variants: Variant[], currency: string): number => {
+  if (currency === "AUD") return 1;
+  for (const v of variants) {
+    const local = priceIn(v, currency);
+    if (local && v.price_cents) return local / v.price_cents;
+  }
+  return 1;
+};
+
+const toCents = (s: string) => Math.round((Number(s) || 0) * 100);
+
 const GiftOffers = ({ contact }: { contact: Contact }) => {
   const [variants, setVariants] = useState<Variant[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const startCountry = contact.country?.toUpperCase() && contact.country.toUpperCase() !== "AU" ? contact.country.toUpperCase() : "GB";
+  const startCurrency = (CURRENCIES as readonly string[]).includes(contact.preferred_currency) ? contact.preferred_currency : "AUD";
   const [form, setForm] = useState({
-    variantId: "", price: "0", country: contact.country?.toUpperCase() === "AU" ? "GB" : (contact.country?.toUpperCase() || "GB"),
-    postage: "20", expiresDays: "30", message: "",
+    variantId: "", currency: startCurrency, price: "0", country: startCountry,
+    postage: "", expiresDays: "30", message: "",
   });
 
   const load = useCallback(async () => {
     const [v, o] = await Promise.all([
-      sb.from("product_variants").select("id, label, price_cents, products(name)").eq("active", true).order("price_cents"),
+      sb.from("product_variants")
+        .select("id, label, price_cents, deliveries_count, default_interval_months, products(name), variant_prices(currency, price_cents)")
+        .eq("active", true).order("price_cents"),
       sb.from("gift_offers").select("*").eq("contact_id", contact.id).order("created_at", { ascending: false }),
     ]);
-    const vs = (v.data as Variant[]) ?? [];
-    setVariants(vs);
-    setForm((f) => (f.variantId ? f : { ...f, variantId: vs[0]?.id ?? "" }));
+    setVariants((v.data as Variant[]) ?? []);
     setOffers((o.data as Offer[]) ?? []);
   }, [contact.id]);
 
   useEffect(() => { load(); }, [load]);
 
-  const setCountry = (country: string) => {
-    const def = DEFAULT_POSTAGE_AUD[country];
-    setForm((f) => ({ ...f, country, postage: def != null ? String(def / 100) : f.postage }));
-  };
+  // Default postage per parcel for a destination, in the chosen currency.
+  const defaultPostage = useCallback((country: string, currency: string) => {
+    const aud = DEFAULT_POSTAGE_AUD[country] ?? 2000;
+    return (fromAud(aud, rateFor(variants, currency)) / 100).toFixed(2);
+  }, [variants]);
+
+  // Once variants load: pick the first product and fill the postage default.
+  useEffect(() => {
+    if (variants.length === 0) return;
+    setForm((f) => ({
+      ...f,
+      variantId: f.variantId || variants[0].id,
+      postage: f.postage || defaultPostage(f.country, f.currency),
+    }));
+  }, [variants, defaultPostage]);
+
+  const variant = variants.find((v) => v.id === form.variantId);
+  const parcels = Math.max(1, variant?.deliveries_count ?? 1);
+  const priceCents = toCents(form.price);
+  const perParcel = toCents(form.postage);
+  const postageTotal = perParcel * parcels;
+  const total = priceCents + postageTotal;
+  const normal = priceIn(variant, form.currency);
+  const countryName = COUNTRY_NAMES[form.country] ?? form.country;
+
+  // Shown as the shipping line on the Stripe checkout, so the parcel count is
+  // spelled out there too.
+  const shippingLabel = useMemo(() => {
+    const base = form.country === "AU" ? "Postage" : "Tracked postage";
+    return parcels > 1
+      ? `${base}: ${parcels} parcels × ${formatMoney(perParcel, form.currency)} (one every ${variant?.default_interval_months ?? 3} months)`
+      : form.country === "AU" ? "Standard" : "International standard (tracked)";
+  }, [form.country, form.currency, parcels, perParcel, variant?.default_interval_months]);
+
+  const setCountry = (country: string) => setForm((f) => ({ ...f, country, postage: defaultPostage(country, f.currency) }));
+  const setCurrency = (currency: string) => setForm((f) => ({ ...f, currency, postage: defaultPostage(f.country, currency) }));
 
   const copy = async (token: string) => {
     await navigator.clipboard.writeText(giftUrl(token)).catch(() => {});
@@ -61,13 +126,13 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   };
 
   const create = async () => {
-    const price = Math.round(Number(form.price) * 100);
-    const postage = Math.round(Number(form.postage) * 100);
     const country = form.country.trim().toUpperCase();
-    if (!form.variantId) return toast.error("Pick a product");
-    if (!Number.isFinite(price) || price < 0 || !Number.isFinite(postage) || postage < 0) return toast.error("Price and postage must be numbers");
+    if (!variant) return toast.error("Pick a product");
+    if (!Number.isFinite(Number(form.price)) || Number(form.price) < 0 || !Number.isFinite(Number(form.postage)) || Number(form.postage) < 0) {
+      return toast.error("Price and postage must be numbers");
+    }
     if (!/^[A-Z]{2}$/.test(country)) return toast.error("Country must be a 2-letter code, e.g. GB");
-    if (price + postage === 0) return toast.error("Nothing to pay. For a completely free bottle use a field-team code instead.");
+    if (total === 0) return toast.error("Nothing to pay. For a completely free bottle use a field-team code instead.");
     setBusy(true);
     const { data: u } = await supabase.auth.getUser();
     const days = Number(form.expiresDays);
@@ -75,12 +140,13 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
       contact_id: contact.id,
       email: contact.email,
       recipient_name: contact.name,
-      variant_id: form.variantId,
+      variant_id: variant.id,
       quantity: 1,
-      currency: "AUD",
-      unit_price_cents: price,
-      shipping_cents: postage,
-      shipping_label: country === "AU" ? "Standard" : "International standard (tracked)",
+      currency: form.currency,
+      unit_price_cents: priceCents,
+      shipping_cents: postageTotal,
+      parcels,
+      shipping_label: shippingLabel,
       allowed_countries: [country],
       message: form.message.trim() || null,
       expires_at: days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null,
@@ -89,7 +155,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
     if (!error && data) {
       await sb.from("contact_events").insert({
         contact_id: contact.id, type: "gift_link_created", actor: u?.user?.email ?? "admin",
-        note: `Gift link created: ${formatMoney(price, "AUD")} product + ${formatMoney(postage, "AUD")} postage to ${country}`,
+        note: `Gift link created: ${variant.label} at ${formatMoney(priceCents, form.currency)} + ${parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)}` : formatMoney(perParcel, form.currency)} postage to ${country}`,
         meta: {},
       });
     }
@@ -125,12 +191,14 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
             <label className="space-y-1 sm:col-span-2 block">
               <span className={label}>Product</span>
               <select value={form.variantId} onChange={(e) => setForm({ ...form, variantId: e.target.value })} className={inputCls}>
-                {variants.map((v) => <option key={v.id} value={v.id}>{v.products?.name} — {v.label} (normally {formatMoney(v.price_cents, "AUD")})</option>)}
+                {variants.map((v) => <option key={v.id} value={v.id}>{v.products?.name} — {v.label}</option>)}
               </select>
             </label>
             <label className="space-y-1 block">
-              <span className={label}>Product price (A$)</span>
-              <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputCls} />
+              <span className={label}>Charge in</span>
+              <select value={form.currency} onChange={(e) => setCurrency(e.target.value)} className={inputCls}>
+                {CURRENCIES.map((c) => <option key={c} value={c}>{c}{c === contact.preferred_currency ? " (their currency)" : ""}</option>)}
+              </select>
             </label>
             <label className="space-y-1 block">
               <span className={label}>Ship to</span>
@@ -139,7 +207,11 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
               </select>
             </label>
             <label className="space-y-1 block">
-              <span className={label}>Postage they pay (A$)</span>
+              <span className={label}>Product price ({form.currency}){normal != null ? `, normally ${formatMoney(normal, form.currency)}` : ""}</span>
+              <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputCls} />
+            </label>
+            <label className="space-y-1 block">
+              <span className={label}>Postage per parcel ({form.currency})</span>
               <input inputMode="decimal" value={form.postage} onChange={(e) => setForm({ ...form, postage: e.target.value })} className={inputCls} />
             </label>
             <label className="space-y-1 block">
@@ -151,8 +223,18 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
               <textarea rows={2} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className={inputCls} />
             </label>
           </div>
+
+          <div className="border border-border divide-y divide-border text-sm font-body">
+            <p className="px-3 py-1.5 flex justify-between"><span>{variant?.label ?? "Product"}</span><span className="tabular-nums">{priceCents === 0 ? "Free" : formatMoney(priceCents, form.currency)}</span></p>
+            <p className="px-3 py-1.5 flex justify-between gap-3">
+              <span>Postage to {countryName}{parcels > 1 ? ` · ${parcelsPhrase(parcels, variant?.default_interval_months)}` : ""}</span>
+              <span className="tabular-nums whitespace-nowrap">{parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)} = ` : ""}{formatMoney(postageTotal, form.currency)}</span>
+            </p>
+            <p className="px-3 py-1.5 flex justify-between font-medium"><span>{contact.name ?? contact.email} pays</span><span className="tabular-nums">{formatMoney(total, form.currency)}</span></p>
+          </div>
           <p className="text-xs font-body text-muted-foreground">
-            {contact.name ?? contact.email} pays {formatMoney(Math.round((Number(form.price) || 0) * 100) + Math.round((Number(form.postage) || 0) * 100), "AUD")} in total. Checkout only accepts an address in {COUNTRY_NAMES[form.country] ?? form.country}, and the link works once.
+            {form.currency !== "AUD" && "Postage default is A$ converted at the shop's own price ratio; adjust if needed. "}
+            Checkout only accepts an address in {countryName}, and the link works once.
           </p>
           <div className="flex gap-2">
             <button onClick={create} disabled={busy} className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">Create & copy link</button>
@@ -165,10 +247,12 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
         <div className="border border-border divide-y divide-border">
           {offers.map((o) => {
             const st = statusOf(o);
+            const per = Math.round(o.shipping_cents / Math.max(1, o.parcels ?? 1));
             return (
               <div key={o.id} className="px-3 py-2 text-sm font-body flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {variantName(o.variant_id)} · {o.unit_price_cents === 0 ? "free" : formatMoney(o.unit_price_cents, o.currency)} + {formatMoney(o.shipping_cents, o.currency)} postage to {o.allowed_countries.join(", ")}
+                  {variantName(o.variant_id)} · {o.unit_price_cents === 0 ? "free" : formatMoney(o.unit_price_cents, o.currency)}
+                  {" + "}{(o.parcels ?? 1) > 1 ? `${o.parcels} × ${formatMoney(per, o.currency)}` : formatMoney(o.shipping_cents, o.currency)} postage to {o.allowed_countries.join(", ")}
                   <span className="text-muted-foreground"> · {st}</span>
                 </span>
                 {st === "open" && (

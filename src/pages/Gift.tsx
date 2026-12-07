@@ -4,7 +4,7 @@ import { Helmet } from "react-helmet-async";
 import { Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { getAttribution } from "@/lib/attribution";
-import { formatMoney as money, COUNTRY_NAMES } from "@/lib/gift";
+import { formatMoney as money, COUNTRY_NAMES, parcelsPhrase } from "@/lib/gift";
 
 // /gift/:token — a single-use, pre-configured checkout link made in
 // Admin → Customers (see the gift_offers migration). The page shows what's
@@ -18,7 +18,9 @@ interface GiftView {
   quantity: number;
   currency: string;
   unit_price_cents: number;
-  shipping_cents: number;
+  shipping_cents: number;   // total postage charged
+  parcels: number;          // how many parcels it ships as (4 for the 12-month supply)
+  interval_months: number | null;
   allowed_countries: string[];
   message: string | null;
   status: "active" | "redeemed" | "cancelled" | "expired";
@@ -111,8 +113,15 @@ const Gift = () => {
                   <span className="tabular-nums">{free ? "Free" : money(gift.unit_price_cents * gift.quantity, gift.currency)}</span>
                 </div>
                 <div className="flex justify-between px-4 py-3">
-                  <span>Postage to {destination(gift.allowed_countries)}</span>
-                  <span className="tabular-nums">{gift.shipping_cents === 0 ? "Free" : money(gift.shipping_cents, gift.currency)}</span>
+                  <span>
+                    Postage to {destination(gift.allowed_countries)}
+                    {gift.parcels > 1 && (
+                      <span className="block text-sm text-muted-foreground">
+                        {parcelsPhrase(gift.parcels, gift.interval_months)} · {money(Math.round(gift.shipping_cents / gift.parcels), gift.currency)} each
+                      </span>
+                    )}
+                  </span>
+                  <span className="tabular-nums whitespace-nowrap">{gift.shipping_cents === 0 ? "Free" : money(gift.shipping_cents, gift.currency)}</span>
                 </div>
                 <div className="flex justify-between px-4 py-3 font-medium">
                   <span>You pay</span>
