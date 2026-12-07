@@ -142,9 +142,19 @@ interface GiftOffer {
   redeemed_at: string | null;
 }
 
+// Delivery estimate (business days after dispatch) for gift-link shipping, by
+// destination. GB is Australia Post's quoted 4–7 days; anywhere else falls
+// back to a conservative international estimate.
+const GIFT_DELIVERY_DAYS: Record<string, [number, number]> = { GB: [4, 7] };
+const GIFT_DELIVERY_DEFAULT: [number, number] = [6, 12];
+
 // A gift offer carries its own postage and destination list, regardless of
-// currency (e.g. AUD pricing, shipping to the UK at A$20).
+// currency (e.g. GBP pricing, shipping to the UK at £19.50 a parcel).
 function giftShippingParams(g: GiftOffer): ReturnType<typeof shippingParamsFor> {
+  // With several allowed countries, quote the widest window among them.
+  const windows = g.allowed_countries.map((c) => GIFT_DELIVERY_DAYS[c] ?? GIFT_DELIVERY_DEFAULT);
+  const min = Math.min(...windows.map((w) => w[0]));
+  const max = Math.max(...windows.map((w) => w[1]));
   return {
     shipping_address_collection: {
       allowed_countries: g.allowed_countries as Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[],
@@ -155,8 +165,8 @@ function giftShippingParams(g: GiftOffer): ReturnType<typeof shippingParamsFor> 
         fixed_amount: { amount: g.shipping_cents, currency: g.currency.toLowerCase() },
         display_name: g.shipping_label,
         delivery_estimate: {
-          minimum: { unit: "business_day", value: 6 },
-          maximum: { unit: "business_day", value: 12 },
+          minimum: { unit: "business_day", value: min },
+          maximum: { unit: "business_day", value: max },
         },
       },
     }],
