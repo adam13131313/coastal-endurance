@@ -375,7 +375,7 @@ const Product = () => {
             WHO IT'S FOR
           </h2>
           <p className="mt-6 font-body text-muted-foreground leading-relaxed text-[17px] text-left">
-            Field Oil is built for men whose days are hard on the skin &mdash; men who spend real
+            Field Oil is built for men whose days are hard on the skin. Men who spend real
             time outside. If your skin faces the elements daily, this is your maintenance tool.
           </p>
         </div>
