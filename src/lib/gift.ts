@@ -14,9 +14,9 @@ export const COUNTRY_NAMES: Record<string, string> = {
 
 // Default postage PER PARCEL (AUD cents) the admin form fills in per
 // destination. AU Post for a ~200 g tracked parcel; edit per offer if heavier.
-// GB is the actual quoted rate (A$35.55); the others are estimates.
+// GB and SE are actual quoted rates (A$35.55 each); the others are estimates.
 export const DEFAULT_POSTAGE_AUD: Record<string, number> = {
-  AU: 0, NZ: 1800, GB: 3555, IE: 2000, US: 2000, CA: 2000, DE: 2000, FR: 2000, NL: 2000,
+  AU: 0, NZ: 1800, GB: 3555, SE: 3555, IE: 2000, US: 2000, CA: 2000, DE: 2000, FR: 2000, NL: 2000,
 };
 
 // Convert an AUD amount into another currency at the shop's own rate — the
