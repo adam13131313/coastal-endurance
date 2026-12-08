@@ -130,7 +130,7 @@ async function sendAdminNotification(
     <div style="font-family:Inter,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px">
       <h2 style="font-size:18px;margin:0 0 12px">New order: ${formatPrice(details.totalCents)} ${details.currency}</h2>
       <p style="font-size:14px;color:#333">From <strong>${details.shippingName ?? details.email}</strong> (${details.email})</p>
-      ${details.pickup ? `<p style="font-size:14px;color:#b45309;font-weight:600">COLLECT IN PERSON — no shipment. Customer will contact you to arrange collection.</p>` : ""}
+      ${details.pickup ? `<p style="font-size:14px;color:#b45309;font-weight:600">COLLECT IN PERSON. No shipment. Customer will contact you to arrange collection.</p>` : ""}
       <ul style="font-size:14px;color:#333;line-height:1.6">${itemRows}</ul>
       ${schedule}
       <p style="font-size:12px;color:#999;margin-top:20px">Order ${details.orderId}. Manage at https://coastalendurance.com/admin</p>

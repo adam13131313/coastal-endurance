@@ -175,7 +175,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
 
   const variantName = (id: string) => {
     const v = variants.find((x) => x.id === id);
-    return v ? `${v.products?.name ?? ""} — ${v.label}` : "Product";
+    return v ? `${v.products?.name ?? ""}, ${v.label}` : "Product";
   };
 
   return (
@@ -191,7 +191,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
             <label className="space-y-1 sm:col-span-2 block">
               <span className={label}>Product</span>
               <select value={form.variantId} onChange={(e) => setForm({ ...form, variantId: e.target.value })} className={inputCls}>
-                {variants.map((v) => <option key={v.id} value={v.id}>{v.products?.name} — {v.label}</option>)}
+                {variants.map((v) => <option key={v.id} value={v.id}>{v.products?.name}, {v.label}</option>)}
               </select>
             </label>
             <label className="space-y-1 block">

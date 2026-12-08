@@ -69,7 +69,7 @@ Deno.serve(async (req) => {
     return o.shipping_name || o.email;
   };
   const li = (r: { sequence: number; scheduled_for: string }) =>
-    `<li>${r.scheduled_for} — ${name(r)} (shipment ${r.sequence})</li>`;
+    `<li>${r.scheduled_for}: ${name(r)} (shipment ${r.sequence})</li>`;
 
   const overdue = due.filter((r) => r.scheduled_for < today);
   const soon = due.filter((r) => r.scheduled_for >= today);

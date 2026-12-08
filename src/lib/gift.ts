@@ -9,7 +9,7 @@ export const formatMoney = (cents: number, currency: string) =>
 
 export const COUNTRY_NAMES: Record<string, string> = {
   GB: "the UK", AU: "Australia", NZ: "New Zealand", US: "the US", IE: "Ireland",
-  CA: "Canada", DE: "Germany", FR: "France", NL: "the Netherlands",
+  CA: "Canada", DE: "Germany", FR: "France", NL: "the Netherlands", SE: "Sweden",
 };
 
 // Default postage PER PARCEL (AUD cents) the admin form fills in per

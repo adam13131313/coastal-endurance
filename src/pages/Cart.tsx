@@ -168,7 +168,7 @@ const Cart = () => {
                 </button>
 
                 {linkSent ? (
-                  <p className="text-xs font-body text-muted-foreground">Check your inbox — we've emailed a sign-in link to <strong>{signInEmail}</strong>.</p>
+                  <p className="text-xs font-body text-muted-foreground">Check your inbox. We've emailed a sign-in link to <strong>{signInEmail}</strong>.</p>
                 ) : (
                   <form onSubmit={handleEmailLink} className="flex gap-2">
                     <input
@@ -182,7 +182,7 @@ const Cart = () => {
                     <button type="submit" disabled={signingIn} className="btn-outline text-xs px-3 py-2 disabled:opacity-50 whitespace-nowrap">Send</button>
                   </form>
                 )}
-                <p className="text-xs font-body text-muted-foreground">Optional — you can also just check out as a guest.</p>
+                <p className="text-xs font-body text-muted-foreground">Optional. You can also just check out as a guest.</p>
               </div>
             )}
 

@@ -39,7 +39,7 @@ const CheckoutSuccess = () => {
           <h1 className="text-4xl md:text-5xl font-typewriter uppercase">Thank you</h1>
           <p className="mt-6 font-body text-muted-foreground text-[17px] leading-relaxed">
             {pickup
-              ? "Your order is confirmed and we've emailed your receipt. You chose to collect in person — email hello@coastalendurance.com and we'll arrange a time. Nothing will ship."
+              ? "Your order is confirmed and we've emailed your receipt. You chose to collect in person. Email hello@coastalendurance.com and we'll arrange a time. Nothing will ship."
               : boughtBundle
               ? "Your order is confirmed and we've emailed your receipt, including the delivery schedule for your 12-month supply. We'll email tracking each time a bottle ships. To change a delivery date, just get in touch."
               : "Your order is confirmed and we've emailed your receipt. We'll email you when it ships."}

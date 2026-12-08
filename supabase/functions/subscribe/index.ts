@@ -94,13 +94,13 @@ async function sendWelcome(email: string, token: string) {
       <p style="font-size:13px;font-weight:600;letter-spacing:3px;margin:0">COASTAL ENDURANCE</p>
       <hr style="border:none;border-top:1px solid #d6cfc4;margin:16px 0 24px"/>
       <p style="font-size:15px;color:#333;line-height:1.6">You're on the list. Thanks.</p>
-      <p style="font-size:15px;color:#333;line-height:1.6"><strong>Updates only. No noise.</strong> New products, restocks, and nothing else. You'll hear from us when there's something worth the email — not before.</p>
+      <p style="font-size:15px;color:#333;line-height:1.6"><strong>Updates only. No noise.</strong> New products, restocks, and nothing else. You'll hear from us when there's something worth the email. Not before.</p>
       <p style="font-size:15px;color:#333;line-height:1.6">That's the whole promise.</p>
       <p style="font-size:15px;color:#333;line-height:1.6">Adam<br/><span style="color:#999">Coastal Endurance · Made in Australia</span></p>
       <hr style="border:none;border-top:1px solid #eee;margin:24px 0 12px"/>
       <p style="font-size:12px;color:#999;line-height:1.5">You're getting this because you subscribed at coastalendurance.com. <a href="${unsubPage}" style="color:#999">Unsubscribe</a> any time.</p>
     </div>`;
-  const text = `You're on the list. Thanks.\n\nUpdates only. No noise. New products, restocks, and nothing else. You'll hear from us when there's something worth the email — not before.\n\nThat's the whole promise.\n\nAdam\nCoastal Endurance · Made in Australia\n\nUnsubscribe any time: ${unsubPage}`;
+  const text = `You're on the list. Thanks.\n\nUpdates only. No noise. New products, restocks, and nothing else. You'll hear from us when there's something worth the email. Not before.\n\nThat's the whole promise.\n\nAdam\nCoastal Endurance · Made in Australia\n\nUnsubscribe any time: ${unsubPage}`;
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
