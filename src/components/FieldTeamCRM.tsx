@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { countryName } from "@/lib/countries";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import {
@@ -479,7 +480,7 @@ const Card = ({
         <div className="mt-1.5 flex flex-wrap gap-1">
           {code && <Chip>Code ✓</Chip>}
           {c.source && c.source !== "field_team" && <Chip>{c.source}</Chip>}
-          {c.country && <Chip>{c.country}</Chip>}
+          {c.country && <Chip>{countryName(c.country)}</Chip>}
         </div>
       )}
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { sb, fmtDate, type Contact } from "@/lib/crm";
+import { toCountryCode } from "@/lib/countries";
 import {
   formatMoney, COUNTRY_NAMES, CURRENCIES, DEFAULT_POSTAGE_AUD, fromAud, parcelsPhrase, giftUrl,
 } from "@/lib/gift";
@@ -63,7 +64,10 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const startCountry = contact.country?.toUpperCase() && contact.country.toUpperCase() !== "AU" ? contact.country.toUpperCase() : "GB";
+  // Default destination: the contact's own country (unless that's home, AU),
+  // provided gift links can ship there; otherwise the UK.
+  const contactCountry = toCountryCode(contact.country);
+  const startCountry = contactCountry && contactCountry !== "AU" && COUNTRY_NAMES[contactCountry] ? contactCountry : "GB";
   const startCurrency = (CURRENCIES as readonly string[]).includes(contact.preferred_currency) ? contact.preferred_currency : "AUD";
   const [form, setForm] = useState({
     variantId: "", currency: startCurrency, price: "0", country: startCountry,

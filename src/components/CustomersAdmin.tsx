@@ -7,6 +7,7 @@ import {
 } from "@/lib/crm";
 import { formatPrice } from "@/lib/catalog";
 import GiftOffers from "@/components/GiftOffers";
+import { COUNTRY_OPTIONS, countryName, toCountryCode } from "@/lib/countries";
 
 // Customers: contacts (auto-populated from orders, field team, signups). Each is
 // a page you can open, edit, and keep a full communications history on: emails,
@@ -138,7 +139,7 @@ const CustomersAdmin = () => {
     setBusy(true);
     const { error } = await sb.from("contacts").update({
       name: draft.name?.trim() || null, email: draft.email.trim(), phone: draft.phone?.trim() || null,
-      source: draft.source?.trim() || null, country: draft.country?.trim() || null,
+      source: draft.source?.trim() || null, country: toCountryCode(draft.country),
       preferred_currency: draft.preferred_currency || "AUD", marketing_consent: !!draft.marketing_consent,
       tags: (draft.tagsText ?? "").split(",").map((t) => t.trim()).filter(Boolean),
       notes: draft.notes?.trim() || null, updated_at: new Date().toISOString(),
@@ -303,7 +304,21 @@ const CustomersAdmin = () => {
           <L label="Email"><input value={draft.email ?? ""} onChange={(e) => setDraft({ ...draft, email: e.target.value })} className={inputCls} />{draft.email && !emailLooksValid(draft.email) && <span className="mt-1 block text-[10px] font-body text-destructive">That doesn't look like a valid email.</span>}{c?.alt_emails && c.alt_emails.length > 0 && <span className="mt-1 block text-[10px] font-body text-muted-foreground">Also: {c.alt_emails.join(", ")}</span>}</L>
           <L label="Phone"><input value={draft.phone ?? ""} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} placeholder="+61412345678" className={inputCls} />{phoneWarning(draft.phone) ? <span className="mt-1 block text-[10px] font-body text-destructive">{phoneWarning(draft.phone)}</span> : <span className="mt-1 block text-[10px] font-body text-muted-foreground">Full international form for WhatsApp, e.g. +61412345678.</span>}</L>
           <L label="Source / how you know them"><input value={draft.source ?? ""} onChange={(e) => setDraft({ ...draft, source: e.target.value })} className={inputCls} /></L>
-          <L label="Country"><input value={draft.country ?? ""} onChange={(e) => setDraft({ ...draft, country: e.target.value })} className={inputCls} /></L>
+          <L label="Country">
+            {(() => {
+              // Saved as a 2-letter code; an old typed value ("United Kingdom")
+              // is matched to its code, and kept as its own option if it can't be.
+              const current = toCountryCode(draft.country) ?? "";
+              const known = !current || COUNTRY_OPTIONS.some((o) => o.code === current);
+              return (
+                <select value={current} onChange={(e) => setDraft({ ...draft, country: e.target.value || null })} className={inputCls}>
+                  <option value="">Not set</option>
+                  {!known && <option value={current}>{current}</option>}
+                  {COUNTRY_OPTIONS.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}
+                </select>
+              );
+            })()}
+          </L>
           <L label="Preferred currency">
             <select value={draft.preferred_currency ?? "AUD"} onChange={(e) => setDraft({ ...draft, preferred_currency: e.target.value })} className={inputCls}>
               <option value="AUD">AUD</option><option value="GBP">GBP</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="NZD">NZD</option>
