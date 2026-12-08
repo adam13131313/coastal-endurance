@@ -56,7 +56,7 @@ async function ensureCoupon(): Promise<void> {
       id: COUPON_ID,
       percent_off: 100,
       duration: "once",
-      name: "Field Team — one free bottle",
+      name: "Field Team: one free bottle",
     });
   }
 }
@@ -84,8 +84,8 @@ async function sendCodeEmail(to: string, code: string) {
       <h1 style="font-size:22px;margin:0 0 16px">You're on the Field Team</h1>
       <p style="font-size:15px;color:#333;line-height:1.6">Here's your code for a free bottle of Field Oil 001:</p>
       <p style="font-size:24px;letter-spacing:2px;font-weight:600;margin:16px 0;padding:14px 18px;border:1px solid #d6cfc4;text-align:center">${code}</p>
-      <p style="font-size:15px;color:#333;line-height:1.6"><strong>How to claim it:</strong> add a <strong>single bottle</strong> at <a href="${SITE}/product" style="color:#000">the product page</a>, then <strong>enter this code at checkout</strong> — the total drops to <strong>$0</strong> and you won't be charged. Choose <strong>ship to me</strong> or <strong>collect in person</strong>. First bottles ship from 10 August.</p>
-      <p style="font-size:15px;color:#333;line-height:1.6">Sign in with Google or email first if you'd like it in your account with your Field Team badge — or just check out as a guest. The code covers one bottle and works once.</p>
+      <p style="font-size:15px;color:#333;line-height:1.6"><strong>How to claim it:</strong> add a <strong>single bottle</strong> at <a href="${SITE}/product" style="color:#000">the product page</a>, then <strong>enter this code at checkout</strong>. The total drops to <strong>$0</strong> and you won't be charged. Choose <strong>ship to me</strong> or <strong>collect in person</strong>. First bottles ship from 10 August.</p>
+      <p style="font-size:15px;color:#333;line-height:1.6">Sign in with Google or email first if you'd like it in your account with your Field Team badge. Or just check out as a guest. The code covers one bottle and works once.</p>
       <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia</p>
     </div>`;
   const res = await fetch("https://api.resend.com/emails", {

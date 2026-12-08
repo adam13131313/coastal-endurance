@@ -46,7 +46,7 @@ const Unsubscribe = () => {
             <>
               <h1 className="text-4xl md:text-5xl font-typewriter uppercase">Unsubscribed</h1>
               <p className="mt-6 font-body text-muted-foreground text-[17px]">
-                You won't receive further updates. No hard feelings — the door's open if you ever want back in.
+                You won't receive further updates. No hard feelings. The door's open if you ever want back in.
               </p>
               <Link to="/" className="btn-primary mt-8 inline-flex">
                 RETURN TO SITE

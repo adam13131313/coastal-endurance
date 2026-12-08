@@ -35,7 +35,7 @@ export const FieldTeamDiscountEmail = ({
         <Heading style={h1}>Your field team discount</Heading>
         <Text style={text}>
           Thanks for being part of the Coastal Endurance field team. Here's your
-          personal discount code — apply it at checkout.
+          personal discount code. Apply it at checkout.
         </Text>
         <Section style={codeBox}>
           <Text style={code}>{discountCode}</Text>

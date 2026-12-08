@@ -288,7 +288,7 @@ Deno.serve(async (req) => {
         price_data: {
           currency: orderCurrency.toLowerCase(),
           unit_amount: unit,
-          product_data: { name: `${product.name} — ${variant.label}` },
+          product_data: { name: `${product.name}, ${variant.label}` },
         },
       });
     }

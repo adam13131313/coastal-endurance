@@ -109,7 +109,7 @@ const Gift = () => {
 
               <div className="mt-8 border border-border divide-y divide-border font-body text-[15px]">
                 <div className="flex justify-between px-4 py-3">
-                  <span>{gift.product_name} — {gift.variant_label}{gift.quantity > 1 ? ` × ${gift.quantity}` : ""}</span>
+                  <span>{gift.product_name}, {gift.variant_label}{gift.quantity > 1 ? ` × ${gift.quantity}` : ""}</span>
                   <span className="tabular-nums">{free ? "Free" : money(gift.unit_price_cents * gift.quantity, gift.currency)}</span>
                 </div>
                 <div className="flex justify-between px-4 py-3">

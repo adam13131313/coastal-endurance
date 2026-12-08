@@ -61,7 +61,7 @@ const Home = () => {
             Field Oil maintains what the elements wear down
           </h2>
           <p className="mt-6 text-[17px] font-body text-muted-foreground leading-relaxed text-left">
-            Field Oil is a daily face oil for men whose days are hard on the skin &mdash; anyone who works, trains, or lives under the Australian sky.
+            Field Oil is a daily face oil for men whose days are hard on the skin. Anyone who works, trains, or lives under the Australian sky.
           </p>
         </Reveal>
       </section>
@@ -80,7 +80,7 @@ const Home = () => {
               <p className="mt-6 text-[17px] font-body text-muted-foreground leading-relaxed">
                 A face oil that keeps skin healthy through sun, salt, wind and time.
                 It absorbs fast, doesn't leave a greasy film, and holds up
-                to a full day outdoors. One bottle, once a day &mdash; that's
+                to a full day outdoors. One bottle, once a day. That's
                 the whole routine.
               </p>
               <ul className="mt-8 space-y-3">
