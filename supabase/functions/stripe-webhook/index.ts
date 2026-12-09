@@ -123,7 +123,7 @@ async function sendReceipt(
       </table>
       ${deliverTo}
       ${schedule}
-      <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia · coastalendurance.com<br/>Questions? Reply to this email or write to hello@coastalendurance.com and quote ${orderRef(r.orderId)}.</p>
+      <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia · coastalendurance.com<br/>Questions? Write to hello@coastalendurance.com and quote ${orderRef(r.orderId)}.</p>
     </div>`;
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -173,7 +173,7 @@ async function sendAdminNotification(
   if (recipients.length === 0) return;
 
   const itemRows = items
-    .map((i) => `<li>${i.quantity} × ${i.product_name} (${i.variant_label}), ${formatPrice(i.unit_price_cents * i.quantity)}</li>`)
+    .map((i) => `<li>${i.quantity} × ${i.product_name} (${i.variant_label}), ${formatPrice(i.unit_price_cents * i.quantity, details.currency)}</li>`)
     .join("");
   const schedule =
     deliveries.length > 1
