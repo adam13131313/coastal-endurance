@@ -140,6 +140,8 @@ const CustomersAdmin = () => {
     const { error } = await sb.from("contacts").update({
       name: draft.name?.trim() || null, email: draft.email.trim(), phone: draft.phone?.trim() || null,
       source: draft.source?.trim() || null, country: toCountryCode(draft.country),
+      address_line1: draft.address_line1?.trim() || null, address_line2: draft.address_line2?.trim() || null,
+      city: draft.city?.trim() || null, region: draft.region?.trim() || null, postal_code: draft.postal_code?.trim() || null,
       preferred_currency: draft.preferred_currency || "AUD", marketing_consent: !!draft.marketing_consent,
       tags: (draft.tagsText ?? "").split(",").map((t) => t.trim()).filter(Boolean),
       notes: draft.notes?.trim() || null, updated_at: new Date().toISOString(),
@@ -319,6 +321,14 @@ const CustomersAdmin = () => {
               );
             })()}
           </L>
+          <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <p className="md:col-span-2 text-[10px] font-typewriter uppercase tracking-wider text-muted-foreground">Postal address (prefills checkout on a gift link)</p>
+            <L label="Address line 1"><input value={draft.address_line1 ?? ""} onChange={(e) => setDraft({ ...draft, address_line1: e.target.value })} className={inputCls} /></L>
+            <L label="Address line 2"><input value={draft.address_line2 ?? ""} onChange={(e) => setDraft({ ...draft, address_line2: e.target.value })} className={inputCls} /></L>
+            <L label="Town / city"><input value={draft.city ?? ""} onChange={(e) => setDraft({ ...draft, city: e.target.value })} className={inputCls} /></L>
+            <L label="State / county"><input value={draft.region ?? ""} onChange={(e) => setDraft({ ...draft, region: e.target.value })} className={inputCls} /></L>
+            <L label="Postcode"><input value={draft.postal_code ?? ""} onChange={(e) => setDraft({ ...draft, postal_code: e.target.value })} className={inputCls} /></L>
+          </div>
           <L label="Preferred currency">
             <select value={draft.preferred_currency ?? "AUD"} onChange={(e) => setDraft({ ...draft, preferred_currency: e.target.value })} className={inputCls}>
               <option value="AUD">AUD</option><option value="GBP">GBP</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="NZD">NZD</option>

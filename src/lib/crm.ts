@@ -13,7 +13,11 @@ export interface Contact {
   phone: string | null;
   source: string | null;
   country: string | null;
-  region: string | null;
+  region: string | null;   // state / county
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  postal_code: string | null;
   preferred_currency: string;
   marketing_consent: boolean;
   tags: string[];

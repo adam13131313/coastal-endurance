@@ -129,7 +129,9 @@ function shippingParamsFor(orderCurrency: string): {
 
 interface GiftOffer {
   id: string;
+  contact_id: string | null;
   email: string;
+  recipient_name: string | null;
   variant_id: string;
   quantity: number;
   currency: string;
@@ -140,6 +142,47 @@ interface GiftOffer {
   expires_at: string | null;
   cancelled_at: string | null;
   redeemed_at: string | null;
+}
+
+// Prefill a gift-link checkout with the recipient's saved postal address.
+// Checkout only prefills an address from a Stripe Customer, so find or create
+// one for the gift email and set its shipping address. Only done when the
+// contact's address is complete and in a country the gift ships to. Fails
+// open: any error returns null and checkout just asks for the address.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function giftCustomerId(admin: any, g: GiftOffer): Promise<string | null> {
+  try {
+    if (!g.contact_id) return null;
+    const { data } = await admin
+      .from("contacts")
+      .select("name, address_line1, address_line2, city, region, postal_code, country")
+      .eq("id", g.contact_id)
+      .maybeSingle();
+    const c = data as {
+      name: string | null; address_line1: string | null; address_line2: string | null;
+      city: string | null; region: string | null; postal_code: string | null; country: string | null;
+    } | null;
+    if (!c?.address_line1 || !c.city || !c.postal_code || !c.country) return null;
+    if (!g.allowed_countries.includes(c.country)) return null;
+    const name = g.recipient_name || c.name || undefined;
+    const address = {
+      line1: c.address_line1,
+      line2: c.address_line2 || undefined,
+      city: c.city,
+      state: c.region || undefined,
+      postal_code: c.postal_code,
+      country: c.country,
+    };
+    const details = { email: g.email, name, address, shipping: { name: name ?? g.email, address } };
+    const existing = await stripe.customers.list({ email: g.email, limit: 1 });
+    const customer = existing.data[0]
+      ? await stripe.customers.update(existing.data[0].id, details)
+      : await stripe.customers.create(details);
+    return customer.id;
+  } catch (e) {
+    console.error("gift customer prefill failed", e);
+    return null;
+  }
 }
 
 // Delivery estimate (business days after dispatch) for gift-link shipping, by
@@ -215,7 +258,7 @@ Deno.serve(async (req) => {
     if (giftToken) {
       const { data: g } = await admin
         .from("gift_offers")
-        .select("id, email, variant_id, quantity, currency, unit_price_cents, shipping_cents, shipping_label, allowed_countries, expires_at, cancelled_at, redeemed_at")
+        .select("id, contact_id, email, recipient_name, variant_id, quantity, currency, unit_price_cents, shipping_cents, shipping_label, allowed_countries, expires_at, cancelled_at, redeemed_at")
         .eq("token", giftToken)
         .maybeSingle();
       if (!g) return json({ error: "This gift link isn't valid." }, 404);
@@ -393,6 +436,8 @@ Deno.serve(async (req) => {
 
     const siteBase = originAllowed(origin) ? origin! : SITE_FALLBACK;
 
+    const giftCustomer = gift ? await giftCustomerId(admin, gift) : null;
+
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       // Pin to card (covers Apple Pay / Google Pay wallets) and exclude Link,
@@ -403,7 +448,11 @@ Deno.serve(async (req) => {
       // top would only zero the product, which is already free.)
       allow_promotion_codes: !gift,
       line_items: lineItems,
-      customer_email: email,
+      // A gift with a saved address goes through a Stripe Customer so the
+      // shipping form is prefilled; the recipient can still change it.
+      ...(giftCustomer
+        ? { customer: giftCustomer, customer_update: { shipping: "auto" as const, name: "auto" as const } }
+        : { customer_email: email }),
       success_url: `${siteBase}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${siteBase}/checkout/cancel`,
       // Shipping by currency/region: AUD→AU, GBP→UK and NZD→NZ ship free (standard)
