@@ -63,6 +63,17 @@ const rateFor = (variants: Variant[], currency: string): number => {
 
 const toCents = (s: string) => Math.round((Number(s) || 0) * 100);
 
+// Discount (as a percentage of the normal price) and price each are two views
+// of the same number: typing one fills in the other.
+const validPct = (s: string) => s.trim() !== "" && Number.isFinite(Number(s)) && Number(s) >= 0 && Number(s) <= 100;
+const priceForDiscount = (normal: number | null, pct: string): string | null =>
+  normal == null || !validPct(pct) ? null : (Math.round((normal * (100 - Number(pct))) / 100) / 100).toFixed(2);
+const discountForPrice = (normal: number | null, price: string): string => {
+  if (!normal || price.trim() === "" || !Number.isFinite(Number(price))) return "";
+  const pct = Math.round((1 - toCents(price) / normal) * 1000) / 10;
+  return pct >= 0 && pct <= 100 ? String(pct) : "";
+};
+
 const GiftOffers = ({ contact }: { contact: Contact }) => {
   const [variants, setVariants] = useState<Variant[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -74,7 +85,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const startCountry = contactCountry && contactCountry !== "AU" && COUNTRY_NAMES[contactCountry] ? contactCountry : "GB";
   const startCurrency = (CURRENCIES as readonly string[]).includes(contact.preferred_currency) ? contact.preferred_currency : "AUD";
   const [form, setForm] = useState({
-    variantId: "", quantity: "1", currency: startCurrency, price: "0", country: startCountry,
+    variantId: "", quantity: "1", currency: startCurrency, price: "0", discount: "100", country: startCountry,
     postage: "", expiresDays: "30", message: "",
   });
 
@@ -119,6 +130,8 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   // Bottles in each parcel: a bundle's bottles are spread over its parcels.
   const bottlesPerParcel = Math.max(1, Math.round(((variant?.bottles ?? 1) * quantity) / parcels));
   const normal = priceIn(variant, form.currency);
+  const pctOff = discountForPrice(normal, form.price);
+  const offText = pctOff && Number(pctOff) > 0 && Number(pctOff) < 100 ? ` (${pctOff}% off)` : "";
   const countryName = COUNTRY_NAMES[form.country] ?? form.country;
 
   // Shown as the shipping line on the Stripe checkout, so the parcel count is
@@ -134,7 +147,17 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   }, [form.country, form.currency, parcels, perParcel, bottlesPerParcel, variant?.default_interval_months]);
 
   const setCountry = (country: string) => setForm((f) => ({ ...f, country, postage: defaultPostage(country, f.currency) }));
-  const setCurrency = (currency: string) => setForm((f) => ({ ...f, currency, postage: defaultPostage(f.country, currency) }));
+  // Changing product or currency keeps the discount and reprices from it.
+  const setCurrency = (currency: string) => setForm((f) => ({
+    ...f, currency, postage: defaultPostage(f.country, currency),
+    price: priceForDiscount(priceIn(variants.find((v) => v.id === f.variantId), currency), f.discount) ?? f.price,
+  }));
+  const setVariant = (variantId: string) => setForm((f) => ({
+    ...f, variantId,
+    price: priceForDiscount(priceIn(variants.find((v) => v.id === variantId), f.currency), f.discount) ?? f.price,
+  }));
+  const setDiscount = (discount: string) => setForm((f) => ({ ...f, discount, price: priceForDiscount(normal, discount) ?? f.price }));
+  const setPrice = (price: string) => setForm((f) => ({ ...f, price, discount: discountForPrice(normal, price) }));
 
   const copy = async (token: string) => {
     await navigator.clipboard.writeText(giftUrl(token)).catch(() => {});
@@ -144,6 +167,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const create = async () => {
     const country = form.country.trim().toUpperCase();
     if (!variant) return toast.error("Pick a product");
+    if (form.discount.trim() !== "" && !validPct(form.discount)) return toast.error("Discount must be between 0 and 100%");
     if (!qtyValid) return toast.error("Quantity must be a whole number from 1 to 50");
     if (!Number.isFinite(Number(form.price)) || Number(form.price) < 0 || !Number.isFinite(Number(form.postage)) || Number(form.postage) < 0) {
       return toast.error("Price and postage must be numbers");
@@ -172,7 +196,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
     if (!error && data) {
       await sb.from("contact_events").insert({
         contact_id: contact.id, type: "gift_link_created", actor: u?.user?.email ?? "admin",
-        note: `Gift link created: ${quantity > 1 ? `${quantity} × ` : ""}${variant.label} at ${formatMoney(productTotal, form.currency)} + ${parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)}` : formatMoney(perParcel, form.currency)} postage to ${country}`,
+        note: `Gift link created: ${quantity > 1 ? `${quantity} × ` : ""}${variant.label} at ${formatMoney(productTotal, form.currency)}${offText} + ${parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)}` : formatMoney(perParcel, form.currency)} postage to ${country}`,
         meta: {},
       });
     }
@@ -207,7 +231,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 sm:col-span-2 block">
               <span className={label}>Product</span>
-              <select value={form.variantId} onChange={(e) => setForm({ ...form, variantId: e.target.value })} className={inputCls}>
+              <select value={form.variantId} onChange={(e) => setVariant(e.target.value)} className={inputCls}>
                 {variants.map((v) => <option key={v.id} value={v.id}>{v.products?.name}, {v.label}</option>)}
               </select>
             </label>
@@ -228,10 +252,19 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
                 {Object.entries(COUNTRY_NAMES).map(([code, name]) => <option key={code} value={code}>{name.replace(/^the /, "")} ({code})</option>)}
               </select>
             </label>
-            <label className="space-y-1 block">
-              <span className={label}>Price {quantity > 1 ? "each " : ""}({form.currency}){normal != null ? `, normally ${formatMoney(normal, form.currency)}` : ""}</span>
-              <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputCls} />
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 block">
+                <span className={label}>Discount %</span>
+                <input inputMode="decimal" value={form.discount} onChange={(e) => setDiscount(e.target.value)} disabled={normal == null} placeholder={normal == null ? "n/a" : "e.g. 20"} className={inputCls} />
+              </label>
+              <label className="space-y-1 block">
+                <span className={label}>Price {quantity > 1 ? "each " : ""}({form.currency})</span>
+                <input inputMode="decimal" value={form.price} onChange={(e) => setPrice(e.target.value)} className={inputCls} />
+              </label>
+              <span className="col-span-2 text-[10px] font-body text-muted-foreground">
+                {normal != null ? `Normally ${formatMoney(normal, form.currency)}${quantity > 1 ? " each" : ""}. Type a discount or a price; the other fills in.` : `No ${form.currency} list price for this product, so enter the price.`}
+              </span>
+            </div>
             <label className="space-y-1 block">
               <span className={label}>Postage per parcel ({form.currency})</span>
               <input inputMode="decimal" value={form.postage} onChange={(e) => setForm({ ...form, postage: e.target.value })} className={inputCls} />
@@ -248,7 +281,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
 
           <div className="border border-border divide-y divide-border text-sm font-body">
             <p className="px-3 py-1.5 flex justify-between gap-3">
-              <span>{variant?.label ?? "Product"}{quantity > 1 ? ` × ${quantity}` : ""}</span>
+              <span>{variant?.label ?? "Product"}{quantity > 1 ? ` × ${quantity}` : ""}{offText}</span>
               <span className="tabular-nums whitespace-nowrap">{productTotal === 0 ? "Free" : `${quantity > 1 ? `${quantity} × ${formatMoney(priceCents, form.currency)} = ` : ""}${formatMoney(productTotal, form.currency)}`}</span>
             </p>
             <p className="px-3 py-1.5 flex justify-between gap-3">
