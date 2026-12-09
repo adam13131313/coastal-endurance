@@ -293,10 +293,43 @@ Deno.serve(async (req) => {
     const reqCurrency = ["GBP", "USD", "EUR", "NZD"].includes(body?.currency) ? body.currency : "AUD";
     let priceByVariant = new Map<string, number>();
     let orderCurrency = "AUD";
+    // Gift below the normal price: charge the normal price with a one-off
+    // Stripe coupon for the difference, so checkout and the receipt read
+    // "10 × £42.00, gift discount -£380.00" rather than "10 × £4.00".
+    let giftCoupon: string | null = null;
+    let giftDiscountCents = 0;
     if (gift) {
-      // The offer fixes both currency and price; no variant_prices lookup.
+      // The offer fixes both currency and price.
       orderCurrency = gift.currency;
       priceByVariant = new Map([[gift.variant_id, gift.unit_price_cents]]);
+      const gv = byId.get(gift.variant_id);
+      let listUnit: number | null = gift.currency === "AUD" ? gv?.price_cents ?? null : null;
+      if (gift.currency !== "AUD") {
+        const { data: lp } = await admin.from("variant_prices").select("price_cents")
+          .eq("variant_id", gift.variant_id).eq("currency", gift.currency).maybeSingle();
+        listUnit = lp?.price_cents ?? null;
+      }
+      const qty = Math.max(1, Math.floor(Number(gift.quantity) || 1));
+      if (listUnit && listUnit > gift.unit_price_cents) {
+        const discount = (listUnit - gift.unit_price_cents) * qty;
+        const pct = Math.round((discount / (listUnit * qty)) * 100);
+        try {
+          const coupon = await stripe.coupons.create({
+            amount_off: discount,
+            currency: gift.currency.toLowerCase(),
+            duration: "once",
+            max_redemptions: 1,
+            name: pct >= 100 ? "Gift: on us" : `Gift discount: ${pct}% off`,
+            metadata: { gift_offer_id: gift.id },
+          });
+          giftCoupon = coupon.id;
+          giftDiscountCents = discount;
+          priceByVariant = new Map([[gift.variant_id, listUnit]]);
+        } catch (e) {
+          // Fall back to charging the gift price directly.
+          console.error("gift coupon create failed", e);
+        }
+      }
     } else if (reqCurrency !== "AUD") {
       const { data: vp } = await admin.from("variant_prices").select("variant_id, price_cents").eq("currency", reqCurrency).in("variant_id", variantIds);
       const m = new Map((vp ?? []).map((p) => [p.variant_id, p.price_cents]));
@@ -348,7 +381,7 @@ Deno.serve(async (req) => {
         status: "pending",
         currency,
         subtotal_cents: subtotalCents,
-        total_cents: subtotalCents,
+        total_cents: subtotalCents - giftDiscountCents,
         fulfillment_method: pickup ? "pickup" : "ship",
         ...(gift ? { gift_offer_id: gift.id } : {}),
       })
@@ -446,7 +479,8 @@ Deno.serve(async (req) => {
       // Let customers enter a field-team / promo code at checkout.
       // (Not on a gift link: the price is already set, and a 100%-off coupon on
       // top would only zero the product, which is already free.)
-      allow_promotion_codes: !gift,
+      // (Stripe takes either promo codes or a fixed discount, not both.)
+      ...(giftCoupon ? { discounts: [{ coupon: giftCoupon }] } : { allow_promotion_codes: !gift }),
       line_items: lineItems,
       // A gift with a saved address goes through a Stripe Customer so the
       // shipping form is prefilled; the recipient can still change it.
