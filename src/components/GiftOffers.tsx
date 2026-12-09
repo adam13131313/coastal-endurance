@@ -18,9 +18,13 @@ import {
 // product ships as: the 12-month supply is 4 bottles sent one every 3 months,
 // so it's 4 × postage. The total is what Stripe charges; the gift page and
 // the Stripe checkout both show the breakdown.
+//
+// Quantity sends several of the product at once (e.g. 10 single bottles).
+// They travel together, so a quantity never adds parcels: 10 single bottles
+// are one parcel, at whatever postage is entered for that parcel.
 
 interface Variant {
-  id: string; label: string; price_cents: number; deliveries_count: number; default_interval_months: number;
+  id: string; label: string; price_cents: number; bottles: number; deliveries_count: number; default_interval_months: number;
   products: { name: string } | null;
   variant_prices: { currency: string; price_cents: number }[];
 }
@@ -70,14 +74,14 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const startCountry = contactCountry && contactCountry !== "AU" && COUNTRY_NAMES[contactCountry] ? contactCountry : "GB";
   const startCurrency = (CURRENCIES as readonly string[]).includes(contact.preferred_currency) ? contact.preferred_currency : "AUD";
   const [form, setForm] = useState({
-    variantId: "", currency: startCurrency, price: "0", country: startCountry,
+    variantId: "", quantity: "1", currency: startCurrency, price: "0", country: startCountry,
     postage: "", expiresDays: "30", message: "",
   });
 
   const load = useCallback(async () => {
     const [v, o] = await Promise.all([
       sb.from("product_variants")
-        .select("id, label, price_cents, deliveries_count, default_interval_months, products(name), variant_prices(currency, price_cents)")
+        .select("id, label, price_cents, bottles, deliveries_count, default_interval_months, products(name), variant_prices(currency, price_cents)")
         .eq("active", true).order("price_cents"),
       sb.from("gift_offers").select("*").eq("contact_id", contact.id).order("created_at", { ascending: false }),
     ]);
@@ -105,10 +109,15 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
 
   const variant = variants.find((v) => v.id === form.variantId);
   const parcels = Math.max(1, variant?.deliveries_count ?? 1);
-  const priceCents = toCents(form.price);
+  const qtyValid = /^\d+$/.test(form.quantity.trim()) && Number(form.quantity) >= 1 && Number(form.quantity) <= 50;
+  const quantity = qtyValid ? Number(form.quantity) : 1;
+  const priceCents = toCents(form.price); // per item
+  const productTotal = priceCents * quantity;
   const perParcel = toCents(form.postage);
   const postageTotal = perParcel * parcels;
-  const total = priceCents + postageTotal;
+  const total = productTotal + postageTotal;
+  // Bottles in each parcel: a bundle's bottles are spread over its parcels.
+  const bottlesPerParcel = Math.max(1, Math.round(((variant?.bottles ?? 1) * quantity) / parcels));
   const normal = priceIn(variant, form.currency);
   const countryName = COUNTRY_NAMES[form.country] ?? form.country;
 
@@ -116,10 +125,13 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   // spelled out there too.
   const shippingLabel = useMemo(() => {
     const base = form.country === "AU" ? "Postage" : "Tracked postage";
-    return parcels > 1
-      ? `${base}: ${parcels} parcels × ${formatMoney(perParcel, form.currency)} (one every ${variant?.default_interval_months ?? 3} months)`
-      : form.country === "AU" ? "Standard" : "International standard (tracked)";
-  }, [form.country, form.currency, parcels, perParcel, variant?.default_interval_months]);
+    const each = bottlesPerParcel > 1 ? `, ${bottlesPerParcel} bottles in each` : "";
+    if (parcels > 1) {
+      return `${base}: ${parcels} parcels × ${formatMoney(perParcel, form.currency)} (one every ${variant?.default_interval_months ?? 3} months${each})`;
+    }
+    if (bottlesPerParcel > 1) return `${base}: 1 parcel (all ${bottlesPerParcel} bottles together)`;
+    return form.country === "AU" ? "Standard" : "International standard (tracked)";
+  }, [form.country, form.currency, parcels, perParcel, bottlesPerParcel, variant?.default_interval_months]);
 
   const setCountry = (country: string) => setForm((f) => ({ ...f, country, postage: defaultPostage(country, f.currency) }));
   const setCurrency = (currency: string) => setForm((f) => ({ ...f, currency, postage: defaultPostage(f.country, currency) }));
@@ -132,6 +144,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const create = async () => {
     const country = form.country.trim().toUpperCase();
     if (!variant) return toast.error("Pick a product");
+    if (!qtyValid) return toast.error("Quantity must be a whole number from 1 to 50");
     if (!Number.isFinite(Number(form.price)) || Number(form.price) < 0 || !Number.isFinite(Number(form.postage)) || Number(form.postage) < 0) {
       return toast.error("Price and postage must be numbers");
     }
@@ -145,7 +158,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
       email: contact.email,
       recipient_name: contact.name,
       variant_id: variant.id,
-      quantity: 1,
+      quantity,
       currency: form.currency,
       unit_price_cents: priceCents,
       shipping_cents: postageTotal,
@@ -159,7 +172,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
     if (!error && data) {
       await sb.from("contact_events").insert({
         contact_id: contact.id, type: "gift_link_created", actor: u?.user?.email ?? "admin",
-        note: `Gift link created: ${variant.label} at ${formatMoney(priceCents, form.currency)} + ${parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)}` : formatMoney(perParcel, form.currency)} postage to ${country}`,
+        note: `Gift link created: ${quantity > 1 ? `${quantity} × ` : ""}${variant.label} at ${formatMoney(productTotal, form.currency)} + ${parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)}` : formatMoney(perParcel, form.currency)} postage to ${country}`,
         meta: {},
       });
     }
@@ -199,6 +212,11 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
               </select>
             </label>
             <label className="space-y-1 block">
+              <span className={label}>Quantity</span>
+              <input inputMode="numeric" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} className={inputCls} />
+              {!qtyValid && <span className="block text-[10px] font-body text-destructive">A whole number from 1 to 50.</span>}
+            </label>
+            <label className="space-y-1 block">
               <span className={label}>Charge in</span>
               <select value={form.currency} onChange={(e) => setCurrency(e.target.value)} className={inputCls}>
                 {CURRENCIES.map((c) => <option key={c} value={c}>{c}{c === contact.preferred_currency ? " (their currency)" : ""}</option>)}
@@ -211,7 +229,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
               </select>
             </label>
             <label className="space-y-1 block">
-              <span className={label}>Product price ({form.currency}){normal != null ? `, normally ${formatMoney(normal, form.currency)}` : ""}</span>
+              <span className={label}>Price {quantity > 1 ? "each " : ""}({form.currency}){normal != null ? `, normally ${formatMoney(normal, form.currency)}` : ""}</span>
               <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputCls} />
             </label>
             <label className="space-y-1 block">
@@ -229,9 +247,12 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
           </div>
 
           <div className="border border-border divide-y divide-border text-sm font-body">
-            <p className="px-3 py-1.5 flex justify-between"><span>{variant?.label ?? "Product"}</span><span className="tabular-nums">{priceCents === 0 ? "Free" : formatMoney(priceCents, form.currency)}</span></p>
             <p className="px-3 py-1.5 flex justify-between gap-3">
-              <span>Postage to {countryName}{parcels > 1 ? ` · ${parcelsPhrase(parcels, variant?.default_interval_months)}` : ""}</span>
+              <span>{variant?.label ?? "Product"}{quantity > 1 ? ` × ${quantity}` : ""}</span>
+              <span className="tabular-nums whitespace-nowrap">{productTotal === 0 ? "Free" : `${quantity > 1 ? `${quantity} × ${formatMoney(priceCents, form.currency)} = ` : ""}${formatMoney(productTotal, form.currency)}`}</span>
+            </p>
+            <p className="px-3 py-1.5 flex justify-between gap-3">
+              <span>Postage to {countryName}{parcels > 1 ? ` · ${parcelsPhrase(parcels, variant?.default_interval_months)}` : ""}{bottlesPerParcel > 1 ? ` · ${bottlesPerParcel} bottles per parcel` : ""}</span>
               <span className="tabular-nums whitespace-nowrap">{parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)} = ` : ""}{formatMoney(postageTotal, form.currency)}</span>
             </p>
             <p className="px-3 py-1.5 flex justify-between font-medium"><span>{contact.name ?? contact.email} pays</span><span className="tabular-nums">{formatMoney(total, form.currency)}</span></p>
@@ -255,7 +276,7 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
             return (
               <div key={o.id} className="px-3 py-2 text-sm font-body flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {variantName(o.variant_id)} · {o.unit_price_cents === 0 ? "free" : formatMoney(o.unit_price_cents, o.currency)}
+                  {variantName(o.variant_id)}{o.quantity > 1 ? ` × ${o.quantity}` : ""} · {o.unit_price_cents === 0 ? "free" : formatMoney(o.unit_price_cents * o.quantity, o.currency)}
                   {" + "}{(o.parcels ?? 1) > 1 ? `${o.parcels} × ${formatMoney(per, o.currency)}` : formatMoney(o.shipping_cents, o.currency)} postage to {o.allowed_countries.join(", ")}
                   <span className="text-muted-foreground"> · {st}</span>
                 </span>
