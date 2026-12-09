@@ -28,25 +28,77 @@ const stripe = new Stripe(STRIPE_SECRET_KEY, {
 });
 const cryptoProvider = Stripe.createSubtleCryptoProvider();
 
-function formatPrice(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
+// Currency symbol before the amount. The code goes after a total
+// ("£90.00 GBP") so A$ and NZ$ can never be mistaken.
+const SYMBOL: Record<string, string> = { AUD: "$", NZD: "NZ$", USD: "US$", GBP: "£", EUR: "€" };
+function formatPrice(cents: number, currency = "AUD"): string {
+  return `${SYMBOL[currency] ?? ""}${(cents / 100).toFixed(2)}`;
+}
+
+const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
+
+// "GB" → "United Kingdom" for the delivery address.
+const countryName = (code?: string | null) => {
+  if (!code) return null;
+  try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { return code; }
+};
+
+// Short, quotable order reference shown on the receipt.
+const orderRef = (id: string) => `CE-${id.slice(0, 8).toUpperCase()}`;
+
+interface ReceiptAddress {
+  line1?: string | null; line2?: string | null; city?: string | null;
+  state?: string | null; postal_code?: string | null; country?: string | null;
+}
+interface ReceiptDetails {
+  orderId: string;
+  paidAt: Date;
+  currency: string;
+  subtotalCents: number;
+  shippingCents: number;
+  discountCents: number;
+  totalCents: number;
+  shipName: string | null;
+  shipAddress: ReceiptAddress | null;
 }
 
 async function sendReceipt(
   to: string,
-  order: { total_cents: number; currency: string },
+  r: ReceiptDetails,
   items: Array<{ product_name: string; variant_label: string; quantity: number; unit_price_cents: number }>,
   deliveries: Array<{ scheduled_for: string; sequence: number }>,
   pickup = false,
 ) {
   if (!RESEND_API_KEY || !to) return;
+  const money = (c: number) => formatPrice(c, r.currency);
+  const td = "padding:4px 0;vertical-align:top";
+  const tdR = `${td};text-align:right;white-space:nowrap;padding-left:12px`;
+  const rule = ";border-top:1px solid #d6cfc4;padding-top:8px";
   const itemRows = items
-    .map(
-      (i) =>
-        `<tr><td style="padding:4px 0">${i.quantity} × ${i.product_name} (${i.variant_label})</td>` +
-        `<td style="padding:4px 0;text-align:right">${formatPrice(i.unit_price_cents * i.quantity)}</td></tr>`,
-    )
+    .map((i) => {
+      const each = i.quantity > 1 ? `<br/><span style="color:#777">${i.quantity} × ${money(i.unit_price_cents)} each</span>` : "";
+      return `<tr><td style="${td}">${i.quantity} × ${esc(i.product_name)} (${esc(i.variant_label)})${each}</td>` +
+        `<td style="${tdR}">${i.unit_price_cents === 0 ? "Free" : money(i.unit_price_cents * i.quantity)}</td></tr>`;
+    })
     .join("");
+  const line = (label: string, value: string, top = false) =>
+    `<tr><td style="${td}${top ? rule : ""}">${label}</td><td style="${tdR}${top ? rule : ""}">${value}</td></tr>`;
+  const totals =
+    line("Subtotal", money(r.subtotalCents), true) +
+    (r.discountCents > 0 ? line("Discount", `-${money(r.discountCents)}`) : "") +
+    (pickup ? "" : line("Postage", r.shippingCents === 0 ? "Free" : money(r.shippingCents))) +
+    `<tr><td style="padding:8px 0;border-top:1px solid #d6cfc4"><strong>Total paid</strong></td>` +
+    `<td style="padding:8px 0;border-top:1px solid #d6cfc4;text-align:right;white-space:nowrap"><strong>${money(r.totalCents)} ${r.currency}</strong></td></tr>`;
+  const a = r.shipAddress;
+  const addressLines = a
+    ? [r.shipName, a.line1, a.line2, [a.city, a.state, a.postal_code].filter(Boolean).join(" "), countryName(a.country)]
+      .filter((x) => x && String(x).trim()).map(esc).join("<br/>")
+    : "";
+  const deliverTo = !pickup && addressLines
+    ? `<p style="font-size:14px;color:#333;line-height:1.5"><strong>Delivering to</strong><br/>${addressLines}</p>`
+    : "";
+  const paidOn = r.paidAt.toLocaleDateString("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone: "Australia/Sydney" });
   const schedule = pickup
     ? `<p style="font-size:14px;color:#333"><strong>Collecting in person.</strong> Nothing will ship. Reply to this email or write to hello@coastalendurance.com and we'll arrange a time for you to collect.</p>`
     : deliveries.length > 1
@@ -61,13 +113,17 @@ async function sendReceipt(
       <hr style="border:none;border-top:1px solid #d6cfc4;margin:16px 0 24px"/>
       <h1 style="font-size:22px;margin:0 0 16px">Order confirmed</h1>
       <p style="font-size:15px;color:#333;line-height:1.6">Thanks for your order. Here's your receipt.</p>
+      <p style="font-size:14px;color:#333;line-height:1.6;margin:16px 0 0">
+        <strong>Receipt</strong> ${orderRef(r.orderId)}<br/>
+        <strong>Paid</strong> ${paidOn}, by card
+      </p>
       <table style="width:100%;font-size:14px;color:#333;border-collapse:collapse;margin:16px 0">
         ${itemRows}
-        <tr><td style="padding:8px 0;border-top:1px solid #d6cfc4"><strong>Total</strong></td>
-        <td style="padding:8px 0;border-top:1px solid #d6cfc4;text-align:right"><strong>${formatPrice(order.total_cents)} ${order.currency}</strong></td></tr>
+        ${totals}
       </table>
+      ${deliverTo}
       ${schedule}
-      <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia</p>
+      <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia · coastalendurance.com<br/>Questions? Write to hello@coastalendurance.com and quote ${orderRef(r.orderId)}.</p>
     </div>`;
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -89,7 +145,7 @@ async function sendRefundConfirmation(to: string, order: { total_cents: number; 
       <p style="font-size:13px;font-weight:600;letter-spacing:3px;margin:0">COASTAL ENDURANCE</p>
       <hr style="border:none;border-top:1px solid #d6cfc4;margin:16px 0 24px"/>
       <h1 style="font-size:22px;margin:0 0 16px">Refund processed</h1>
-      <p style="font-size:15px;color:#333;line-height:1.6">We've refunded <strong>${formatPrice(order.total_cents)} ${order.currency}</strong> to your original payment method. Your bank usually takes 5 to 10 business days to show it.</p>
+      <p style="font-size:15px;color:#333;line-height:1.6">We've refunded <strong>${formatPrice(order.total_cents, order.currency)} ${order.currency}</strong> to your original payment method. Your bank usually takes 5 to 10 business days to show it.</p>
       <p style="font-size:15px;color:#333;line-height:1.6">Any questions, find us at coastalendurance.com.</p>
       <p style="font-size:13px;color:#999;margin-top:24px">Coastal Endurance · Made in Australia</p>
     </div>`;
@@ -117,7 +173,7 @@ async function sendAdminNotification(
   if (recipients.length === 0) return;
 
   const itemRows = items
-    .map((i) => `<li>${i.quantity} × ${i.product_name} (${i.variant_label}), ${formatPrice(i.unit_price_cents * i.quantity)}</li>`)
+    .map((i) => `<li>${i.quantity} × ${i.product_name} (${i.variant_label}), ${formatPrice(i.unit_price_cents * i.quantity, details.currency)}</li>`)
     .join("");
   const schedule =
     deliveries.length > 1
@@ -128,7 +184,7 @@ async function sendAdminNotification(
       : "";
   const html = `
     <div style="font-family:Inter,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px">
-      <h2 style="font-size:18px;margin:0 0 12px">New order: ${formatPrice(details.totalCents)} ${details.currency}</h2>
+      <h2 style="font-size:18px;margin:0 0 12px">New order: ${formatPrice(details.totalCents, details.currency)} ${details.currency}</h2>
       <p style="font-size:14px;color:#333">From <strong>${details.shippingName ?? details.email}</strong> (${details.email})</p>
       ${details.pickup ? `<p style="font-size:14px;color:#b45309;font-weight:600">COLLECT IN PERSON. No shipment. Customer will contact you to arrange collection.</p>` : ""}
       <ul style="font-size:14px;color:#333;line-height:1.6">${itemRows}</ul>
@@ -142,7 +198,7 @@ async function sendAdminNotification(
       body: JSON.stringify({
         from: FROM_ADDRESS,
         to: recipients,
-        subject: `New order: ${formatPrice(details.totalCents)} ${details.currency}`,
+        subject: `New order: ${formatPrice(details.totalCents, details.currency)} ${details.currency}`,
         html,
       }),
     });
@@ -228,7 +284,7 @@ async function handleRefund(charge: Stripe.Charge) {
       const html = `
         <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px">
           <h2 style="font-size:18px;margin:0 0 12px">Order refunded</h2>
-          <p style="font-size:14px;color:#333">Order ${order.id} (${order.email}), ${formatPrice(order.total_cents)} ${order.currency}, was refunded. Bottles restocked and pending shipments cancelled.</p>
+          <p style="font-size:14px;color:#333">Order ${order.id} (${order.email}), ${formatPrice(order.total_cents, order.currency)} ${order.currency}, was refunded. Bottles restocked and pending shipments cancelled.</p>
         </div>`;
       try {
         await fetch("https://api.resend.com/emails", {
@@ -433,7 +489,24 @@ Deno.serve(async (req) => {
     .eq("order_id", order.id);
 
   const pickup = (order as { fulfillment_method?: string }).fulfillment_method === "pickup";
-  await sendReceipt(email, { total_cents: session.amount_total ?? order.total_cents, currency: order.currency }, items ?? [], deliveries ?? [], pickup);
+  const sessionTotals = (session as unknown as { total_details?: { amount_shipping?: number; amount_discount?: number } }).total_details;
+  await sendReceipt(
+    email,
+    {
+      orderId: order.id,
+      paidAt: new Date(),
+      currency: order.currency,
+      subtotalCents: session.amount_subtotal ?? (items ?? []).reduce((n, i) => n + i.unit_price_cents * i.quantity, 0),
+      shippingCents: sessionTotals?.amount_shipping ?? 0,
+      discountCents: sessionTotals?.amount_discount ?? 0,
+      totalCents: session.amount_total ?? order.total_cents,
+      shipName: shipping?.name ?? session.customer_details?.name ?? null,
+      shipAddress: (shipping?.address ?? null) as ReceiptAddress | null,
+    },
+    items ?? [],
+    deliveries ?? [],
+    pickup,
+  );
   await sendAdminNotification(
     admin,
     {
