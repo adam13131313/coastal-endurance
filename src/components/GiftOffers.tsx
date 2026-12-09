@@ -132,6 +132,10 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
   const normal = priceIn(variant, form.currency);
   const pctOff = discountForPrice(normal, form.price);
   const offText = pctOff && Number(pctOff) > 0 && Number(pctOff) < 100 ? ` (${pctOff}% off)` : "";
+  // Below the normal price, the recipient sees the normal price less a gift
+  // discount (gift page, Stripe checkout and receipt), so preview it that way.
+  const listTotal = normal != null && normal > priceCents ? normal * quantity : null;
+  const pctWhole = listTotal ? Math.round(((listTotal - productTotal) / listTotal) * 100) : 0;
   const countryName = COUNTRY_NAMES[form.country] ?? form.country;
 
   // Shown as the shipping line on the Stripe checkout, so the parcel count is
@@ -281,9 +285,15 @@ const GiftOffers = ({ contact }: { contact: Contact }) => {
 
           <div className="border border-border divide-y divide-border text-sm font-body">
             <p className="px-3 py-1.5 flex justify-between gap-3">
-              <span>{variant?.label ?? "Product"}{quantity > 1 ? ` × ${quantity}` : ""}{offText}</span>
-              <span className="tabular-nums whitespace-nowrap">{productTotal === 0 ? "Free" : `${quantity > 1 ? `${quantity} × ${formatMoney(priceCents, form.currency)} = ` : ""}${formatMoney(productTotal, form.currency)}`}</span>
+              <span>{variant?.label ?? "Product"}{quantity > 1 ? ` × ${quantity}` : ""}</span>
+              <span className="tabular-nums whitespace-nowrap">{listTotal ? formatMoney(listTotal, form.currency) : productTotal === 0 ? "Free" : formatMoney(productTotal, form.currency)}</span>
             </p>
+            {listTotal && (
+              <p className="px-3 py-1.5 flex justify-between gap-3">
+                <span>{productTotal === 0 ? "Gift: on us" : `Gift discount, ${pctWhole}% off`}</span>
+                <span className="tabular-nums whitespace-nowrap">-{formatMoney(listTotal - productTotal, form.currency)}</span>
+              </p>
+            )}
             <p className="px-3 py-1.5 flex justify-between gap-3">
               <span>Postage to {countryName}{parcels > 1 ? ` · ${parcelsPhrase(parcels, variant?.default_interval_months)}` : ""}{bottlesPerParcel > 1 ? ` · ${bottlesPerParcel} bottles per parcel` : ""}</span>
               <span className="tabular-nums whitespace-nowrap">{parcels > 1 ? `${parcels} × ${formatMoney(perParcel, form.currency)} = ` : ""}{formatMoney(postageTotal, form.currency)}</span>

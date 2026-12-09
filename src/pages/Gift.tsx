@@ -18,6 +18,7 @@ interface GiftView {
   quantity: number;
   currency: string;
   unit_price_cents: number;
+  list_price_cents: number | null; // normal price per item, in the same currency
   shipping_cents: number;   // total postage charged
   parcels: number;          // how many parcels it ships as (4 for the 12-month supply)
   interval_months: number | null;
@@ -67,6 +68,12 @@ const Gift = () => {
   };
 
   const free = gift && gift.unit_price_cents === 0;
+  // Shown as the normal price less a gift discount (matching the Stripe
+  // checkout and the receipt), not as a cut-price item.
+  const listTotal = gift && gift.list_price_cents && gift.list_price_cents > gift.unit_price_cents
+    ? gift.list_price_cents * gift.quantity : null;
+  const productTotal = gift ? gift.unit_price_cents * gift.quantity : 0;
+  const pctOff = listTotal ? Math.round(((listTotal - productTotal) / listTotal) * 100) : 0;
 
   return (
     <main className="pt-20">
@@ -110,8 +117,14 @@ const Gift = () => {
               <div className="mt-8 border border-border divide-y divide-border font-body text-[15px]">
                 <div className="flex justify-between px-4 py-3">
                   <span>{gift.product_name}, {gift.variant_label}{gift.quantity > 1 ? ` × ${gift.quantity}` : ""}</span>
-                  <span className="tabular-nums">{free ? "Free" : money(gift.unit_price_cents * gift.quantity, gift.currency)}</span>
+                  <span className="tabular-nums">{listTotal ? money(listTotal, gift.currency) : free ? "Free" : money(productTotal, gift.currency)}</span>
                 </div>
+                {listTotal && (
+                  <div className="flex justify-between px-4 py-3">
+                    <span>{free ? "Gift: on us" : `Gift discount, ${pctOff}% off`}</span>
+                    <span className="tabular-nums whitespace-nowrap">-{money(listTotal - productTotal, gift.currency)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between px-4 py-3">
                   <span>
                     Postage to {destination(gift.allowed_countries)}
