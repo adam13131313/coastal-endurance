@@ -174,12 +174,15 @@ const Batches = () => {
     if (!batch) return;
     const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const g = (v: number | null | undefined) => (v == null ? "—" : `${Number(v).toFixed(1)} g`);
+    // Weigh-out cells show up to 2 dp so small additions (rosemary 0.54 g) print as weighed.
+    const g2 = (v: number | null | undefined) => (v == null ? "—" : `${fmtBlendG(Number(v))} g`);
     const targetTotal = components.reduce((t, c) => t + (Number(c.target_g) || 0), 0);
     const actualTotal = components.reduce((t, c) => t + (Number(c.actual_g) || 0), 0);
     const compRows = components.map((c) => `<tr>
         <td>${esc(c.raw_materials?.name ?? "")}</td>
-        <td class="n">${g(c.target_g)}</td>
-        <td class="n">${c.actual_g != null ? g(c.actual_g) : '<span class="blank"></span>'}</td>
+        <td class="n">${g2(c.target_g)}</td>
+        <td class="n">${pctOf(c.target_g, targetTotal)}</td>
+        <td class="n">${c.actual_g != null ? g2(c.actual_g) : '<span class="blank"></span>'}</td>
         <td>${c.raw_material_lots?.supplier_lot_number ? esc(c.raw_material_lots.supplier_lot_number) : '<span class="blank"></span>'}</td>
         <td class="tick"></td>
       </tr>`).join("");
@@ -224,9 +227,9 @@ const Batches = () => {
       <div class="tile"><span>Best before</span><strong>${esc(fmtDate(batch.best_before))}</strong></div>
     </div>
     <h2>Blend — weigh out in the order below</h2>
-    <table><thead><tr><th>Ingredient</th><th>Target</th><th>Actual</th><th>Lot no.</th><th>✓</th></tr></thead>
+    <table><thead><tr><th>Ingredient</th><th>Target</th><th>% of batch</th><th>Actual</th><th>Lot no.</th><th>✓</th></tr></thead>
     <tbody>${compRows}
-      <tr><td><strong>Total</strong></td><td class="n"><strong>${g(targetTotal)}</strong></td><td class="n">${actualTotal > 0 ? "<strong>" + g(actualTotal) + "</strong>" : ""}</td><td></td><td></td></tr>
+      <tr><td><strong>Total</strong></td><td class="n"><strong>${g2(targetTotal)}</strong></td><td class="n"><strong>${targetTotal > 0 ? "100.00%" : "—"}</strong></td><td class="n">${actualTotal > 0 ? "<strong>" + g2(actualTotal) + "</strong>" : ""}</td><td></td><td></td></tr>
     </tbody></table>
     <div class="sign">
       <div>Date made</div><div>Made by</div>
@@ -256,8 +259,11 @@ const Batches = () => {
     lines.push(`Status: ${BATCH_STATUS_LABEL[batch.status]}`, `Operator: ${batch.operator ?? "—"}`, `Planned mass: ${fmtGrams(batch.planned_mass_g)}`);
     lines.push(`Started: ${fmtDateTime(batch.started_at)}`, `Filled: ${fmtDateTime(batch.filled_at)}`, `Yield: ${batch.yield_units ?? "—"} units (theoretical ${batch.theoretical_units ?? "—"})`);
     lines.push(`Released: ${fmtDateTime(batch.released_at)} by ${batch.released_by ?? "—"}`, `Best before: ${fmtDate(batch.best_before)}`, "");
-    lines.push("INGREDIENTS (target / actual / lot)");
-    for (const c of components) lines.push(`  ${c.raw_materials?.name ?? "—"}: ${fmtGrams(c.target_g)} / ${fmtGrams(c.actual_g)} / lot ${c.raw_material_lots?.supplier_lot_number ?? "—"}`);
+    const targetTotal = components.reduce((t, c) => t + (Number(c.target_g) || 0), 0);
+    const actualTotal = components.reduce((t, c) => t + (Number(c.actual_g) || 0), 0);
+    const gram = (v: number | null | undefined) => (v == null ? "—" : `${fmtBlendG(Number(v))} g`);
+    lines.push("INGREDIENTS (target, % of batch / actual, % of recorded / lot)");
+    for (const c of components) lines.push(`  ${c.raw_materials?.name ?? "—"}: ${gram(c.target_g)} (${pctOf(c.target_g, targetTotal)}) / ${gram(c.actual_g)} (${pctOf(c.actual_g, actualTotal)}) / lot ${c.raw_material_lots?.supplier_lot_number ?? "—"}`);
     lines.push("", "QC CHECKS");
     for (const q of checks) {
       lines.push(`  [${q.type}] ${q.result?.toUpperCase()} — ${fmtDateTime(q.performed_at)} by ${q.performed_by ?? "—"}`);
@@ -273,6 +279,7 @@ const Batches = () => {
 
   // ---- Detail (BMR) view ---------------------------------------------------
   if (selected && batch) {
+    const targetTotal = components.reduce((s, c) => s + (Number(c.target_g) || 0), 0);
     const actualTotal = components.reduce((s, c) => s + (Number(c.actual_g) || 0), 0);
     const variancePct = batch.planned_mass_g ? ((actualTotal - batch.planned_mass_g) / batch.planned_mass_g) * 100 : 0;
     const varianceFlag = Math.abs(variancePct) > 2;
@@ -330,29 +337,60 @@ const Batches = () => {
 
         {/* Blend */}
         <Section title="Blend — actual weights & lots">
-          <div className="border border-border divide-y divide-border">
-            {components.map((c) => (
-              <div key={c.id} className="p-3 grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-3 items-center">
-                <span className="font-body text-sm">{c.raw_materials?.name} <span className="text-muted-foreground">· target {fmtGrams(c.target_g)}</span></span>
-                <input
-                  type="number" placeholder="actual g" disabled={locked}
-                  value={blend[c.id]?.actualG ?? ""}
-                  onChange={(e) => setBlend((b) => ({ ...b, [c.id]: { ...b[c.id], actualG: e.target.value, lotId: b[c.id]?.lotId ?? "" } }))}
-                  className="w-28 px-2 py-1 border border-border bg-background text-sm rounded-none focus:outline-none focus:ring-1 focus:ring-foreground disabled:opacity-50"
-                />
-                <select
-                  disabled={locked}
-                  value={blend[c.id]?.lotId ?? ""}
-                  onChange={(e) => setBlend((b) => ({ ...b, [c.id]: { ...b[c.id], lotId: e.target.value, actualG: b[c.id]?.actualG ?? "" } }))}
-                  className="w-56 px-2 py-1 border border-border bg-background text-sm rounded-none focus:outline-none focus:ring-1 focus:ring-foreground disabled:opacity-50"
-                >
-                  <option value="">Lot (optional)…</option>
-                  {releasedLots.filter((l) => l.raw_material_id === c.raw_material_id).map((l) => (
-                    <option key={l.id} value={l.id}>lot {l.supplier_lot_number || "?"} · {l.qty_remaining}{l.unit} left</option>
-                  ))}
-                </select>
-              </div>
-            ))}
+          <div className="border border-border overflow-x-auto">
+            <table className="w-full min-w-[680px] text-sm font-body">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className={`${TH} text-left`}>Ingredient</th>
+                  <th className={`${TH} text-right`}>Target (g)</th>
+                  <th className={`${TH} text-right`}>% of batch</th>
+                  <th className={`${TH} text-right`}>Actual (g)</th>
+                  <th className={`${TH} text-right`}>Actual %</th>
+                  <th className={`${TH} text-left`}>Lot</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {components.map((c) => (
+                  <tr key={c.id}>
+                    <td className="p-3">{c.raw_materials?.name}</td>
+                    <td className="p-3 text-right tabular-nums">{fmtBlendG(Number(c.target_g) || 0)}</td>
+                    <td className="p-3 text-right tabular-nums text-muted-foreground">{pctOf(c.target_g, targetTotal)}</td>
+                    <td className="p-3 text-right">
+                      <input
+                        type="number" step="any" inputMode="decimal" placeholder="g" disabled={locked}
+                        value={blend[c.id]?.actualG ?? ""}
+                        onChange={(e) => setBlend((b) => ({ ...b, [c.id]: { ...b[c.id], actualG: e.target.value, lotId: b[c.id]?.lotId ?? "" } }))}
+                        className="w-28 px-2 py-1 border border-border bg-background text-sm text-right tabular-nums rounded-none focus:outline-none focus:ring-1 focus:ring-foreground disabled:opacity-50"
+                      />
+                    </td>
+                    <td className="p-3 text-right tabular-nums text-muted-foreground">{pctOf(c.actual_g, actualTotal)}</td>
+                    <td className="p-3">
+                      <select
+                        disabled={locked}
+                        value={blend[c.id]?.lotId ?? ""}
+                        onChange={(e) => setBlend((b) => ({ ...b, [c.id]: { ...b[c.id], lotId: e.target.value, actualG: b[c.id]?.actualG ?? "" } }))}
+                        className="w-56 px-2 py-1 border border-border bg-background text-sm rounded-none focus:outline-none focus:ring-1 focus:ring-foreground disabled:opacity-50"
+                      >
+                        <option value="">Lot (optional)…</option>
+                        {releasedLots.filter((l) => l.raw_material_id === c.raw_material_id).map((l) => (
+                          <option key={l.id} value={l.id}>lot {l.supplier_lot_number || "?"} · {l.qty_remaining}{l.unit} left</option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-border font-medium">
+                  <td className="p-3">Total</td>
+                  <td className="p-3 text-right tabular-nums">{fmtBlendG(targetTotal)}</td>
+                  <td className="p-3 text-right tabular-nums">{targetTotal > 0 ? "100.00%" : "—"}</td>
+                  <td className="p-3 text-right tabular-nums">{actualTotal > 0 ? fmtBlendG(actualTotal) : "—"}</td>
+                  <td className="p-3 text-right tabular-nums">{actualTotal > 0 ? "100.00%" : "—"}</td>
+                  <td className="p-3" />
+                </tr>
+              </tfoot>
+            </table>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-4">
             <p className={`text-sm font-body ${varianceFlag ? "text-destructive font-medium" : "text-muted-foreground"}`}>
@@ -511,6 +549,13 @@ const Batches = () => {
     </div>
   );
 };
+
+// Blend-table helpers. Targets show to 2 dp so small additions (rosemary 0.54 g)
+// aren't rounded to a figure the operator would weigh wrongly.
+const TH = "p-3 font-typewriter text-[11px] uppercase tracking-widest text-muted-foreground font-normal";
+const fmtBlendG = (n: number) => n.toLocaleString("en-AU", { maximumFractionDigits: 2 });
+const pctOf = (part: number | null | undefined, total: number) =>
+  part == null || !(total > 0) ? "—" : `${((Number(part) / total) * 100).toFixed(2)}%`;
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <section className="mb-8">
