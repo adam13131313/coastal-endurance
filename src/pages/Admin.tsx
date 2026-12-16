@@ -32,6 +32,7 @@ import WaitlistAdmin from "@/components/WaitlistAdmin";
 import CompetitorsAdmin from "@/components/CompetitorsAdmin";
 import BrandStudy from "@/components/BrandStudy";
 import IPAdmin from "@/components/IPAdmin";
+import { buildOrdersPrintHtml, orderRef } from "@/lib/orderPrint";
 
 interface OrderItem {
   id: string;
@@ -210,6 +211,8 @@ const Admin = () => {
   const [dates, setDates] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [heard, setHeard] = useState<Record<string, string>>({});
+  // Orders tab: which orders are ticked for printing.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   // Mobile nav: which group's tabs are shown in the two-level picker. Desktop
   // shows every group at once (sidebar), so this only drives the < md layout.
   const [mobileGroup, setMobileGroup] = useState<string>("Today");
@@ -318,6 +321,25 @@ const Admin = () => {
     await loadOrders();
     setBusy(null);
     toast.success("Saved.");
+  };
+
+  const toggleSelected = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  // Opens the selected orders (in list order) in a print window.
+  const printSelected = () => {
+    const picked = orders.filter((o) => selected.has(o.id));
+    if (picked.length === 0) return;
+    const w = window.open("", "_blank", "width=820,height=980");
+    if (!w) { toast.error("Pop-up blocked — allow pop-ups for this site to print."); return; }
+    w.document.write(buildOrdersPrintHtml(picked)); w.document.close();
+    // Inline onclick handlers are stripped in some document.write windows, so attach from here.
+    const arm = () => { const b = w.document.getElementById("__printBtn"); if (b) b.addEventListener("click", () => w.print()); };
+    if (w.document.readyState === "complete") arm(); else w.addEventListener("load", arm);
   };
 
   if (authorized === null || (authorized && loading)) {
@@ -528,9 +550,41 @@ const Admin = () => {
               <p className="font-body text-muted-foreground">No orders yet.</p>
             ) : (
               <div className="space-y-6">
+                <div className="sticky top-24 z-10 flex flex-wrap items-center gap-3 border border-border bg-background px-4 py-2">
+                  <label className="flex items-center gap-2 text-sm font-body cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selected.size > 0 && orders.every((o) => selected.has(o.id))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(orders.map((o) => o.id)) : new Set())}
+                      className="h-4 w-4 accent-foreground"
+                    />
+                    Select all
+                  </label>
+                  <span className="text-xs font-body text-muted-foreground">
+                    {selected.size === 0 ? "Tick orders to print their details" : `${selected.size} selected`}
+                  </span>
+                  <div className="ml-auto flex items-center gap-3">
+                    {selected.size > 0 && (
+                      <button onClick={() => setSelected(new Set())} className="text-xs font-body text-muted-foreground hover:text-foreground">
+                        Clear
+                      </button>
+                    )}
+                    <button onClick={printSelected} disabled={selected.size === 0} className="btn-primary text-xs px-4 py-2 disabled:opacity-50">
+                      Print selected{selected.size > 0 ? ` (${selected.size})` : ""}
+                    </button>
+                  </div>
+                </div>
                 {orders.map((o) => (
-                  <div key={o.id} className="border border-border p-5">
+                  <div key={o.id} className={`border p-5 ${selected.has(o.id) ? "border-foreground" : "border-border"}`}>
                     <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(o.id)}
+                        onChange={() => toggleSelected(o.id)}
+                        aria-label={`Select order ${orderRef(o.id)} for printing`}
+                        className="mt-1 h-4 w-4 shrink-0 accent-foreground cursor-pointer"
+                      />
                       <div>
                         <p className="font-body font-medium">
                           {o.shipping_name || o.email}
@@ -542,8 +596,9 @@ const Admin = () => {
                           {o.fulfillment_method === "pickup" ? "Pickup — customer will contact you to arrange collection." : formatAddress(o.shipping_address)}
                         </p>
                         <p className="text-xs font-body text-muted-foreground mt-1">
-                          {o.email}{o.phone ? ` · ${o.phone}` : ""} · {fmtDate(o.created_at)}
+                          {orderRef(o.id)} · {o.email}{o.phone ? ` · ${o.phone}` : ""} · {fmtDate(o.created_at)}
                         </p>
+                      </div>
                       </div>
                       <div className="text-right">
                         <p className="font-typewriter text-lg">{formatPrice(o.total_cents)} {o.currency}</p>
